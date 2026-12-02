@@ -6,9 +6,10 @@
 using namespace std;
 
 
-PositionEstimation::PositionEstimation(SharedData& shared_data, AR *ar):
+PositionEstimation::PositionEstimation(SharedData& shared_data, AR *ar, DistanceMethod method):
 wheel_trajectory_(ar),
-shared_data_(shared_data)
+shared_data_(shared_data),
+method_(method)
 {
     draw_list_ = ar->get_draw_list("position_estimation");
 }
@@ -18,8 +19,13 @@ utils::PositionEstimationCoordinates PositionEstimation::estimate_position(
     const utils::CameraCoordinates& camera_coords,
     Tracker::Object& object,
     int window_width,
-    int window_height
+    int window_height,
+    const ets2la_depth::DepthFrame* depth
 ) {
+    if (method_ == DistanceMethod::DepthMap) {
+        return depth_distance_.estimate(depth, camera_coords, object, window_width, window_height);
+    }
+
     utils::Coordinates position_left{0.0, 0.0, 0.0};
     utils::Coordinates position_right{0.0, 0.0, 0.0};
     bool ok = false;
@@ -62,9 +68,9 @@ utils::PositionEstimationCoordinates PositionEstimation::estimate_position(
 
 void PositionEstimation::draw(const vector<Tracker::Object>& objects) const {
     for (const auto& obj : objects) {
-        const utils::ColorFloat color = obj.is_coasting
-            ? utils::ColorFloat(1.0f, 0.0f, 0.0f, 1.0f)
-            : utils::ColorFloat(0.0f, 1.0f, 0.0f, 1.0f);
+        const utils::ColorFloat color = obj.is_coasting ?
+            utils::ColorFloat(1.0f, 0.0f, 0.0f, 1.0f) :
+            utils::ColorFloat(0.0f, 1.0f, 0.0f, 1.0f);
 
         const float left = obj.x - obj.width * 0.5f;
         const float top = obj.y - obj.height * 0.5f;
@@ -74,9 +80,9 @@ void PositionEstimation::draw(const vector<Tracker::Object>& objects) const {
         draw_list_->rectangle(left, top, right, bottom, 3.0f, 1.0f, color);
 
         const string class_name = object_classes::name(obj.class_id);
-        const string label = obj.is_coasting
-            ? format("{} (coasting)", class_name)
-            : format("{} {:.2f}", class_name, obj.confidence);
+        const string label = obj.is_coasting ?
+            format("{} (coasting)", class_name) :
+            format("{} {:.2f}", class_name, obj.confidence);
         const wstring wide_label(label.begin(), label.end());
         draw_list_->text(wide_label, left, top - 14, 13.0f, color);
     }
@@ -257,7 +263,8 @@ void PositionEstimation::run() {
             camera_coords,
             obj,
             object_detection_data->objects.frame_width,
-            object_detection_data->objects.frame_height
+            object_detection_data->objects.frame_height,
+            object_detection_data->depth.get()
         );
 
         const bool position_valid = obj.accuracy >= 0.1f;

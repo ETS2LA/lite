@@ -49,6 +49,7 @@ public:
      * @param confidence_threshold The minimum confidence of a detection to be considered valid.
      * @param same_class_nms_threshold The NMS threshold for detections of the same class.
      * @param different_class_nms_threshold The NMS threshold for detections of different classes.
+     * @param fetch_depth Whether to fetch the depth frame that belongs to each capture frame (needed by the depth map position estimation).
      */
     struct Config{
         // the type of device to run the object detection model on
@@ -61,6 +62,8 @@ public:
         float same_class_nms_threshold = 0.3f;
         // NMS thresholds for detections of different classes
         float different_class_nms_threshold = 0.75f;
+        // fetch the depth frame that belongs to each capture frame (needed by the depth map position estimation)
+        bool fetch_depth = false;
     };
 
     void run();

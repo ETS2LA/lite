@@ -5,6 +5,7 @@
 #include "utils.h"
 
 #include <ets2la_telemetry/telemetry_reader.h>
+#include <ets2la_depth/depth_reader.h>
 #include <unordered_map>
 #include <cstdint>
 #include <utility>
@@ -19,6 +20,7 @@ struct ObjectDetectionData {
     ets2la_telemetry::Telemetry telemetry;
     uint64_t frame_index = 0;
     uint64_t timestamp_qpc = 0;
+    std::shared_ptr<const ets2la_depth::DepthFrame> depth;
 };
 
 struct PositionEstimationObject {

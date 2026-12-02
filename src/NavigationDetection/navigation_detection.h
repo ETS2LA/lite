@@ -3,7 +3,7 @@
 #include <ets2la_capture/synced_reader.h>
 #include <opencv2/opencv.hpp>
 
-#include "controller.h"
+#include "Controller/controller.h"
 #include "AR/ar.h"
 #include "input.h"
 #include "utils.h"

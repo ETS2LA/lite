@@ -1,27 +1,17 @@
 #pragma once
 
 #include "WheelTrajectory/wheel_trajectory.h"
+#include "ACC/acceleration_planner.h"
+#include "ACC/vehicle_tracker.h"
+#include "Controller/controller.h"
 #include "shared_data.h"
-#include "controller.h"
 #include "input.h"
 #include "utils.h"
 
 #include <ets2la_telemetry/telemetry_reader.h>
-#include <unordered_map>
 #include <cstdint>
 #include <memory>
 #include <vector>
-
-
-struct ObjectPositionSample {
-    utils::Coordinates position;
-    uint64_t timestamp_qpc = 0;
-};
-
-struct ObjectMotion {
-    float speed = 0.0f;
-    utils::Coordinates heading{0.0, 0.0, 0.0};
-};
 
 
 class ACC {
@@ -35,14 +25,18 @@ private:
     static void update_lead(
         const std::vector<utils::Coordinates>& left,
         const std::vector<utils::Coordinates>& right,
-        const utils::Coordinates& object_position,
+        const utils::Coordinates& line_start,
+        const utils::Coordinates& line_end,
         int object_id,
+        float max_length,
+        float margin,
         LeadVehicle& lead
     );
 
     void draw_overlay(
-        const float target_speed,
-        const LeadVehicle lead
+        const float set_speed,
+        const LeadVehicle lead,
+        const PlannerOutput& plan
     );
 
     SharedData& shared_data_;
@@ -52,12 +46,18 @@ private:
     WheelTrajectory wheel_trajectory_;
     InputHandler input_;
     Controller controller_;
+    AccelerationPlanner planner_;
     bool enabled_ = true;
 
-    float speed_limit_;
-    float previous_target_speed_;
-    std::unordered_map<int, std::deque<ObjectPositionSample>> object_position_history_;
-    std::unordered_map<int, ObjectMotion> object_motions_;
+    float speed_limit_ = 0.0f;
+    VehicleTracker tracker_;
     uint64_t last_position_frame_index_ = 0;
     bool has_position_snapshot_ = false;
+
+    int lead_id_ = -1;
+    float conflict_filtered_ = 0.0f;
+    float lead_speed_filtered_ = 0.0f;
+    float lead_acceleration_filtered_ = 0.0f;
+
+    utils::Timer planner_timer_;
 };

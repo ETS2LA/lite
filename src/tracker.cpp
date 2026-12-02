@@ -303,9 +303,9 @@ vector<Tracker::Object>& Tracker::update(
 
                 const int pos = it->second;
                 const int start = key_starts_[pos];
-                const int end = (pos + 1 < static_cast<int>(key_starts_.size()))
-                    ? key_starts_[pos + 1]
-                    : static_cast<int>(keyed_detections_.size());
+                const int end = (pos + 1 < static_cast<int>(key_starts_.size())) ?
+                    key_starts_[pos + 1] :
+                    static_cast<int>(keyed_detections_.size());
 
                 for (int k = start; k < end; ++k) {
                     const int di = keyed_detections_[k].second;
@@ -340,9 +340,9 @@ vector<Tracker::Object>& Tracker::update(
                         }
                     }
 
-                    float cost = use_iou
-                        ? (config_.cost_iou_weight * (1.0f - overlap) + config_.cost_distance_weight * (dist / effective_distance_threshold))
-                        : (dist / effective_distance_threshold);
+                    float cost = use_iou ?
+                        (config_.cost_iou_weight * (1.0f - overlap) + config_.cost_distance_weight * (dist / effective_distance_threshold)) :
+                        (dist / effective_distance_threshold);
 
                     if (config_.enable_class_tracking && !same_tracking_class(det.class_id, obj.class_id)) {
                         cost += config_.class_mismatch_cost;
@@ -387,9 +387,9 @@ vector<Tracker::Object>& Tracker::update(
         const float raw_vy = (det_cy - compensated_y[c.object_index]) / dt_seconds;
         const float raw_vwidth = (det_w - obj.width) / dt_seconds;
         const float raw_vheight = (det_h - obj.height) / dt_seconds;
-        const float smoothing = (obj.has_velocity && config_.velocity_smoothing_seconds > 0.0f)
-            ? 1.0f - exp(-dt_seconds / config_.velocity_smoothing_seconds)
-            : 1.0f;
+        const float smoothing = (obj.has_velocity && config_.velocity_smoothing_seconds > 0.0f) ?
+            1.0f - exp(-dt_seconds / config_.velocity_smoothing_seconds) :
+            1.0f;
         if (config_.motion_model == MotionModel::ConstantAcceleration && obj.has_velocity) {
             obj.ax = (raw_vx - obj.vx) / dt_seconds;
             obj.ay = (raw_vy - obj.vy) / dt_seconds;

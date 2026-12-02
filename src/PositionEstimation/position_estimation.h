@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PositionEstimation/ground_projection.h"
+#include "PositionEstimation/depth_distance.h"
 #include "WheelTrajectory/wheel_trajectory.h"
 #include "shared_data.h"
 #include "tracker.h"
@@ -11,9 +12,20 @@
 #include <ets2la_capture/frame_reader.h>
 
 
+/**
+ * How the positions of all objects are calculated.
+ * `GeometricEstimation`: ground projection (vehicles, lane lines, short posts) and triangulation (the rest).
+ * `DepthMap`: the depth map of the game for everything.
+ */
+enum class DistanceMethod {
+    GeometricEstimation,
+    DepthMap
+};
+
+
 class PositionEstimation {
 public:
-    PositionEstimation(SharedData& shared_data, AR *ar);
+    PositionEstimation(SharedData& shared_data, AR *ar, DistanceMethod method = DistanceMethod::DepthMap);
     void run();
 
 private:
@@ -23,7 +35,8 @@ private:
         const utils::CameraCoordinates& camera_coords,
         Tracker::Object& object,
         int window_width,
-        int window_height
+        int window_height,
+        const ets2la_depth::DepthFrame* depth
     );
 
     AR* ar_;
@@ -42,6 +55,8 @@ private:
 
     Tracker tracker_{Tracker::Config{}};
     GroundProjection ground_projection_;
+    DepthDistance depth_distance_;
+    DistanceMethod method_;
 
     uint64_t last_object_detection_frame_index;
     uint64_t last_capture_qpc_;

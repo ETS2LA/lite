@@ -2,6 +2,7 @@
 #include "shared_data.h"
 
 #include <ets2la_capture/synced_reader.h>
+#include <ets2la_depth/depth_reader.h>
 #include <dml_provider_factory.h>
 #include <filesystem>
 #include <algorithm>
@@ -16,29 +17,34 @@ namespace {
 
 ets2la_capture::SyncedFrame capture_frame;
 ets2la_capture::SyncedReader reader;
+ets2la_depth::DepthReader depth_reader;
 cv::Mat frame;
 
-std::vector<int> class_aware_nms(
-    const std::vector<cv::Rect>& boxes,
-    const std::vector<float>& scores,
-    const std::vector<int>& class_ids,
+vector<int> class_aware_nms(
+    const vector<cv::Rect>& boxes,
+    const vector<float>& scores,
+    const vector<int>& class_ids,
     const float same_class_threshold,
     const float different_class_threshold
 ) {
-    std::vector<int> order(boxes.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](const int left, const int right) {
+    vector<int> order(boxes.size());
+    iota(order.begin(), order.end(), 0);
+    sort(order.begin(), order.end(), [&](const int left, const int right) {
         return scores[left] > scores[right];
     });
 
-    std::vector<int> kept;
+    vector<int> kept;
     for (const int candidate : order) {
         bool suppressed = false;
         for (const int selected : kept) {
             const cv::Rect intersection = boxes[candidate] & boxes[selected];
             const float union_area = static_cast<float>(boxes[candidate].area() + boxes[selected].area() - intersection.area());
-            const float overlap = union_area > 0.0f  ? static_cast<float>(intersection.area()) / union_area : 0.0f;
-            const float threshold = class_ids[candidate] == class_ids[selected] ? same_class_threshold : different_class_threshold;
+            const float overlap = union_area > 0.0f ?
+                static_cast<float>(intersection.area()) / union_area :
+                0.0f;
+            const float threshold = class_ids[candidate] == class_ids[selected] ?
+                same_class_threshold :
+                different_class_threshold;
             if (overlap > threshold) {
                 suppressed = true;
                 break;
@@ -64,13 +70,13 @@ Ort::SessionOptions make_session_options(
     return options;
 }
 
-std::filesystem::path model_path() {
+filesystem::path model_path() {
     wchar_t executable_path[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable_path, MAX_PATH);
     if (length == 0 || length == MAX_PATH) {
-        throw std::runtime_error("Could not determine the executable path.");
+        throw runtime_error("Could not determine the executable path.");
     }
-    return std::filesystem::path(executable_path).parent_path() / "assets" / "yolo26n_2026-09-20_18-29-19-960x540.onnx";
+    return filesystem::path(executable_path).parent_path() / "assets" / "yolo26n_2026-09-20_18-29-19-960x540.onnx";
 }
 
 }
@@ -111,7 +117,7 @@ ObjectDetector::Detections ObjectDetector::infer(const cv::Mat& frame) {
     } else if (frame.channels() == 4) {
         cv::cvtColor(frame, bgr_frame, cv::COLOR_BGRA2BGR);
     } else {
-        throw std::runtime_error("Object detection requires a BGR or BGRA frame.");
+        throw runtime_error("Object detection requires a BGR or BGRA frame.");
     }
 
     cv::Mat resized;
@@ -123,15 +129,15 @@ ObjectDetector::Detections ObjectDetector::infer(const cv::Mat& frame) {
     cv::cvtColor(letterboxed, rgb, cv::COLOR_BGR2RGB);
     rgb.convertTo(rgb, CV_32FC3, 1.0 / 255.0);
 
-    std::vector<float> input_tensor_values(3 * input_width_ * input_height_);
-    std::array<cv::Mat, 3> channels = {
+    vector<float> input_tensor_values(3 * input_width_ * input_height_);
+    array<cv::Mat, 3> channels = {
         cv::Mat(static_cast<int>(input_height_), static_cast<int>(input_width_), CV_32FC1, input_tensor_values.data()),
         cv::Mat(static_cast<int>(input_height_), static_cast<int>(input_width_), CV_32FC1, input_tensor_values.data() + input_width_ * input_height_),
         cv::Mat(static_cast<int>(input_height_), static_cast<int>(input_width_), CV_32FC1, input_tensor_values.data() + 2 * input_width_ * input_height_)
     };
     cv::split(rgb, channels);
 
-    const std::array<int64_t, 4> input_shape = {1, 3, static_cast<int64_t>(input_height_), static_cast<int64_t>(input_width_)};
+    const array<int64_t, 4> input_shape = {1, 3, static_cast<int64_t>(input_height_), static_cast<int64_t>(input_width_)};
     Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
         memory_info,
@@ -149,7 +155,7 @@ ObjectDetector::Detections ObjectDetector::infer(const cv::Mat& frame) {
     const auto output_shape = tensor_info.GetShape();
     const float* output = output_tensors[0].GetTensorData<float>();
     if (output_shape.size() != 3 || output_shape[0] != 1) {
-        throw std::runtime_error("Unsupported YOLO ONNX output shape.");
+        throw runtime_error("Unsupported YOLO ONNX output shape.");
     }
 
     const bool nms_output = output_shape[2] == 6;
@@ -157,12 +163,12 @@ ObjectDetector::Detections ObjectDetector::infer(const cv::Mat& frame) {
     const size_t attributes = static_cast<size_t>(nms_output ? 6 : (channels_first ? output_shape[1] : output_shape[2]));
     const size_t candidates = static_cast<size_t>(channels_first ? output_shape[2] : output_shape[1]);
     if (attributes < 5 || (!nms_output && attributes > object_classes::Count + 5)) {
-        throw std::runtime_error("Unsupported YOLO ONNX output attributes.");
+        throw runtime_error("Unsupported YOLO ONNX output attributes.");
     }
 
-    std::vector<cv::Rect> boxes;
-    std::vector<float> scores;
-    std::vector<int> class_ids;
+    vector<cv::Rect> boxes;
+    vector<float> scores;
+    vector<int> class_ids;
     for (size_t candidate = 0; candidate < candidates; ++candidate) {
         auto value = [&](size_t attribute) {
             return channels_first ? output[attribute * candidates + candidate] : output[candidate * attributes + attribute];
@@ -203,7 +209,7 @@ ObjectDetector::Detections ObjectDetector::infer(const cv::Mat& frame) {
         }
     }
 
-    const std::vector<int> kept = class_aware_nms(
+    const vector<int> kept = class_aware_nms(
         boxes,
         scores,
         class_ids,
@@ -234,10 +240,19 @@ void ObjectDetector::run() {
         cv::cvtColor(native, frame, cv::COLOR_BGRA2BGR);
     }
 
+    shared_ptr<const ets2la_depth::DepthFrame> depth;
+    if (config_.fetch_depth) {
+        auto depth_frame = make_shared<ets2la_depth::DepthFrame>();
+        if (depth_reader.get_frame_near(*depth_frame, frame_data.timestamp_qpc, 25.0, 40)) {
+            depth = move(depth_frame);
+        }
+    }
+
     shared_data_.set("object_detection", ObjectDetectionData{
         .objects = infer(frame),
         .telemetry = capture_frame.telemetry,
         .frame_index = frame_data.frame_index,
-        .timestamp_qpc = frame_data.timestamp_qpc
+        .timestamp_qpc = frame_data.timestamp_qpc,
+        .depth = move(depth)
     });
 }

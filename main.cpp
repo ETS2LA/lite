@@ -43,7 +43,8 @@ int main() {
             ObjectDetector::Config{
                 .device = ObjectDetector::Device::DirectML,
                 .directml_adapter = 1,
-                .confidence_threshold = 0.01
+                .confidence_threshold = 0.01,
+                .fetch_depth = true
             }
         );
 

@@ -17,7 +17,7 @@ include(FetchContent)
 FetchContent_Declare(
     ets2la_capture
     GIT_REPOSITORY https://github.com/ETS2LA/capture.git
-    GIT_TAG synced-v1.1.2
+    GIT_TAG synced-v1.2.0
 )
 FetchContent_Declare(
     ets2la_depth
@@ -32,7 +32,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     ets2la_telemetry
     GIT_REPOSITORY https://github.com/ETS2LA/telemetry.git
-    GIT_TAG v1.0.2
+    GIT_TAG v1.1.0
 )
 cmake_policy(SET CMP0169 OLD)
 FetchContent_Populate(ets2la_capture)

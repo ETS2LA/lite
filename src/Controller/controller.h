@@ -1,11 +1,15 @@
 #pragma once
 
+#include "PositionEstimation/ground_projection.h"
+#include "Controller/acceleration_controller.h"
+
 #include <ets2la_telemetry/telemetry_reader.h>
 #include <ets2la_controller/controller.h>
 
 #include <optional>
 #include <atomic>
 #include <thread>
+#include <mutex>
 
 
 class Controller {
@@ -13,9 +17,6 @@ public:
     Controller() = default;
     ~Controller();
 
-    void distance_speed(float distance, float target_speed);
-    bool distance_speed_enabled();
-    void disable_distance_speed();
     void update();
     void enabled(bool enabled);
     bool is_enabled() const;
@@ -38,35 +39,44 @@ public:
         controller_.set_delivery_mode(mode);
     }
 
+    // What the vehicle can do right now, learned while driving.
+    VehicleCapability capability() const;
+
+    // Information about the acceleration controller, learned while driving.
+    AccelerationInfo acceleration_info() const;
+
+    // Whether to use the gamepad mode for steering control.
     bool gamepad_mode = false;
+
+    // Target steering angle in radians, positive is right, negative is left.
     std::optional<float> steering;
-    std::optional<float> target_speed;
+
+    // Wanted acceleration of the vehicle in m/s^2.
+    // While this has a value, throttle, brake and retarder are controlled, reset it to stop the control.
+    std::optional<float> target_acceleration;
 
 private:
     void steering_pid_loop();
-    void speed_pid_loop();
+    void acceleration_loop();
+    void start_acceleration();
+    void stop_acceleration();
+    void press_retarder_level(int level);
 
     ets2la_telemetry::TelemetryReader telemetry_reader_;
     ets2la_telemetry::Telemetry telemetry_;
     ets2la_controller::Controller controller_;
     std::thread steering_pid_thread_;
-    std::thread speed_pid_thread_;
+    std::thread acceleration_thread_;
     std::atomic<bool> steering_pid_running_{false};
-    std::atomic<bool> speed_pid_running_{false};
+    std::atomic<bool> acceleration_running_{false};
     std::atomic<bool> enabled_{true};
     std::atomic<float> steering_target_{0.0f};
     std::atomic<float> steering_output_{0.0f};
-    std::atomic<float> speed_target_{0.0f};
-    std::atomic<float> throttle_output_{0.0f};
-    std::atomic<float> brake_output_{0.0f};
+    std::atomic<float> acceleration_target_{0.0f};
     std::atomic<bool> gamepad_mode_{false};
-    std::atomic<bool> speed_control_{false};
 
-    bool ds_enabled_ = false;
-    float ds_target_distance_;
-    float ds_target_speed_;
-    float ds_start_speed_;
-    float ds_current_distance_;
-    float ds_current_time_;
-    uint64_t ds_last_frame_index_;
+    mutable std::mutex acceleration_mutex_;
+    AccelerationController acceleration_controller_;
+    VehicleCapability capability_;
+    AccelerationInfo acceleration_info_;
 };

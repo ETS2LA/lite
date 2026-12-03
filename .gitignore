@@ -12,3 +12,8 @@ scripts/dataset_processed.zip
 scripts/*dataset*/
 scripts/models/
 scripts/yolo/
+
+scripts/traffic_light/dataset/
+scripts/traffic_light/*.parquet
+scripts/traffic_light/ml-mobileclip/
+scripts/traffic_light/yolo26n_2026-09-20_18-29-19-960x540.onnx

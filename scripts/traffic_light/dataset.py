@@ -1,31 +1,25 @@
-from contextlib import nullcontext
-from datasets import ClassLabel, Dataset, Features, Image as HFImage, Value
-from mobileclip.modules.common.mobileone import reparameterize_model
-from huggingface_hub import hf_hub_download
 from pathlib import Path
-from PIL import Image
+
 import open_clip
-from safetensors.torch import load_file
-from sam3 import build_sam3_image_model
-from sam3.model.sam3_image_processor import Sam3Processor
 import torch
+from datasets import ClassLabel, Dataset, Features, Image as HFImage, Value
+from huggingface_hub import hf_hub_download
+from PIL import Image
+import numpy as np
+import cv2
+from mobileclip.modules.common.mobileone import reparameterize_model
 
 
 DATASET_DIR = Path(__file__).parent / "dataset"
 OUTPUT_PATH = Path(__file__).parent / "dataset.parquet"
-CLIP_MODEL_NAME = "MobileCLIP2-S4"
-SAM_MODEL_REPO = "1038lab/sam3"
-SAM_MODEL_FILENAME = "sam3.safetensors"
-SAM_CONFIDENCE_THRESHOLD = 0.35
-SAM_PROMPT = "stoplight"
+MODEL_NAME = "MobileCLIP2-S4"
 CLASSES = {
     "red traffic light": "red",
     "yellow traffic light": "yellow",
     "green traffic light": "green",
     "state not visible": "none",
 }
-CLIP_DEVICE = torch.device("cpu")
-SAM_DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 if not DATASET_DIR.exists():
@@ -35,73 +29,53 @@ image_paths = sorted(DATASET_DIR.glob("*.png"))
 if not image_paths:
     raise RuntimeError(f"No PNG images found in {DATASET_DIR}")
 
-clip_model_path = hf_hub_download(
+model_path = hf_hub_download(
     repo_id="apple/MobileCLIP2-S4",
     filename="mobileclip2_s4.pt",
 )
 
-clip_model, _, clip_preprocess = open_clip.create_model_and_transforms(
-    CLIP_MODEL_NAME,
-    pretrained=clip_model_path,
+model, _, preprocess = open_clip.create_model_and_transforms(
+    MODEL_NAME,
+    pretrained=model_path,
 )
-tokenizer = open_clip.get_tokenizer(CLIP_MODEL_NAME)
+tokenizer = open_clip.get_tokenizer(MODEL_NAME)
 
-clip_model.eval()
-clip_model = reparameterize_model(clip_model).to(CLIP_DEVICE)
-
-sam_model = build_sam3_image_model(
-    device=SAM_DEVICE.type,
-    eval_mode=True,
-    load_from_HF=False,
-)
-if SAM_DEVICE.type == "cuda":
-    sam_model = sam_model.half().eval()
-
-sam_checkpoint_path = hf_hub_download(
-    repo_id=SAM_MODEL_REPO,
-    filename=SAM_MODEL_FILENAME,
-)
-sam_checkpoint = load_file(sam_checkpoint_path, device="cpu")
-if any(key.startswith("detector.") for key in sam_checkpoint):
-    sam_checkpoint = {
-        key.removeprefix("detector."): value
-        for key, value in sam_checkpoint.items()
-        if key.startswith("detector.")
-    }
-missing_keys, unexpected_keys = sam_model.load_state_dict(sam_checkpoint, strict=False)
-if missing_keys:
-    raise RuntimeError(
-        f"SAM 3 checkpoint did not load correctly; missing {len(missing_keys)} "
-        f"model keys, including: {missing_keys[:3]}"
-    )
-if unexpected_keys:
-    print(f"Warning: ignored {len(unexpected_keys)} unexpected SAM 3 checkpoint keys.")
-del sam_checkpoint
-sam_model.eval()
-sam_processor = Sam3Processor(
-    sam_model,
-    device=SAM_DEVICE.type,
-    confidence_threshold=SAM_CONFIDENCE_THRESHOLD,
-)
-
-if SAM_DEVICE.type == "cuda":
-    def cast_sam_inputs(module, inputs):
-        target_dtype = module.weight.dtype
-        return tuple(
-            value.to(dtype=target_dtype)
-            if isinstance(value, torch.Tensor) and value.is_floating_point()
-            else value
-            for value in inputs
-        )
-
-    for module in sam_model.modules():
-        if isinstance(module, torch.nn.Linear):
-            module.register_forward_pre_hook(cast_sam_inputs)
+model.eval()
+model = reparameterize_model(model).to(DEVICE)
 
 with torch.no_grad():
-    text = tokenizer(list(CLASSES.keys())).to(CLIP_DEVICE)
-    text_features = clip_model.encode_text(text)
+    text = tokenizer(list(CLASSES.keys())).to(DEVICE)
+    text_features = model.encode_text(text)
     text_features /= text_features.norm(dim=-1, keepdim=True)
+
+
+def pixel_color_classification(image):
+    image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+
+    lower_red = np.array([0, 0, 200])
+    upper_red = np.array([110, 110, 255])
+    lower_green = np.array([0, 200, 0])
+    upper_green = np.array([230, 255, 150])
+    lower_yellow = np.array([50, 170, 200])
+    upper_yellow = np.array([170, 240, 255])
+    mask_red = cv2.inRange(image, lower_red, upper_red)
+    mask_green = cv2.inRange(image, lower_green, upper_green)
+    mask_yellow = cv2.inRange(image, lower_yellow, upper_yellow)
+
+    pixel_count = image.shape[0] * image.shape[1]
+    red_count = cv2.countNonZero(mask_red)
+    green_count = cv2.countNonZero(mask_green)
+    yellow_count = cv2.countNonZero(mask_yellow)
+    none_threshold = 0.01 * pixel_count
+
+    if red_count > none_threshold and red_count > green_count and red_count > yellow_count:
+        return 0
+    elif yellow_count > none_threshold and yellow_count > red_count and yellow_count > green_count:
+        return 1
+    elif green_count > none_threshold and green_count > red_count and green_count > yellow_count:
+        return 2
+    else:
+        return 3
 
 
 def generate_examples():
@@ -114,47 +88,21 @@ def generate_examples():
             ) from error
 
         with Image.open(image_path) as image:
-            image = image.convert("RGB")
-            inference_context = (
-                torch.autocast("cuda", dtype=torch.float16)
-                if SAM_DEVICE.type == "cuda"
-                else nullcontext()
-            )
-            with torch.no_grad(), inference_context:
-                state = sam_processor.set_image(image)
-                state = sam_processor.set_text_prompt(
-                    prompt=SAM_PROMPT,
-                    state=state,
-                )
-                mask = (
-                    state["masks"]
-                    .detach()
-                    .bool()
-                    .any(dim=0)
-                    .squeeze()
-                    .to(torch.uint8)
-                    .cpu()
-                    .numpy()
-                    * 255
-                )
-
-            mask_image = Image.fromarray(mask)
-            image = Image.composite(image, Image.new("RGB", image.size), mask_image)
-            image_tensor = clip_preprocess(image).unsqueeze(0).to(CLIP_DEVICE)
+            image_array = np.asarray(image.convert("RGB"))
+            image_tensor = preprocess(image.convert("RGB")).unsqueeze(0).to(DEVICE)
 
         with torch.no_grad():
-            image_features = clip_model.encode_image(image_tensor)
+            image_features = model.encode_image(image_tensor)
             image_features /= image_features.norm(dim=-1, keepdim=True)
             similarities = 100.0 * image_features @ text_features.T
             probabilities = similarities.softmax(dim=-1)
             label = int(probabilities.argmax(dim=-1).item())
             label_confidence = float(probabilities[0, label].item())
-
-            mask = mask_image
+            if label != pixel_color_classification(image_array):
+                continue
 
         yield {
             "image": {"path": image_path.name, "bytes": image_path.read_bytes()},
-            "mask": {"path": image_path.name, "bytes": mask.tobytes()},
             "label": label,
             "label_confidence": label_confidence,
             "yolo_confidence": yolo_confidence,
@@ -163,7 +111,6 @@ def generate_examples():
 
 features = Features({
     "image": HFImage(),
-    "mask": HFImage(),
     "label": ClassLabel(names=list(CLASSES.values())),
     "label_confidence": Value("float32"),
     "yolo_confidence": Value("float32"),

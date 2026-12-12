@@ -17,6 +17,10 @@ struct PlannerInput {
     bool allow_hard = true;
     // deceleration (positive) that keeps the truck out of the paths of other vehicles, 0 when none
     float conflict_deceleration = 0.0f;
+    // the truck has to stand still at a stop line
+    bool has_stop = false;
+    // distance from the truck to the stop line in meters
+    float stop_distance = 0.0f;
 };
 
 enum class PlanMode {

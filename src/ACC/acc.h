@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WheelTrajectory/wheel_trajectory.h"
+#include "TrafficLight/traffic_light_data.h"
 #include "ACC/acceleration_planner.h"
 #include "ACC/vehicle_tracker.h"
 #include "Controller/controller.h"
@@ -36,7 +37,8 @@ private:
     void draw_overlay(
         const float set_speed,
         const LeadVehicle lead,
-        const PlannerOutput& plan
+        const PlannerOutput& plan,
+        const std::wstring& traffic_light_text = L"None"
     );
 
     SharedData& shared_data_;
@@ -58,6 +60,9 @@ private:
     float conflict_filtered_ = 0.0f;
     float lead_speed_filtered_ = 0.0f;
     float lead_acceleration_filtered_ = 0.0f;
+
+    TrafficLightState previous_light_state_ = TrafficLightState::Unknown;
+    bool stop_for_yellow_ = false;
 
     utils::Timer planner_timer_;
 };

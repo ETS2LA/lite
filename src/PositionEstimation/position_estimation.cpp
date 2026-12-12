@@ -368,7 +368,18 @@ void PositionEstimation::run() {
         }
     }
 
+    TrafficLightData traffic_light;
+    if (object_detection_data->frame) {
+        traffic_light = traffic_light_estimator_.update(
+            position_estimation_data.objects,
+            *object_detection_data->frame,
+            camera_coords,
+            telemetry_.truck.speed < 0.5f
+        );
+    }
+
     shared_data_.set("position_estimation", move(position_estimation_data));
+    shared_data_.set("traffic_light", traffic_light);
 
     wheel_trajectory_.draw_clear();
     wheel_trajectory_.draw_front();
@@ -387,6 +398,30 @@ void PositionEstimation::run() {
 
     cv::polylines(display_frame, poly_line_left, false, cv::Scalar(0, 191, 255), 1);
     cv::polylines(display_frame, poly_line_right, false, cv::Scalar(0, 191, 255), 1);
+
+    if (traffic_light.valid) {
+        const utils::ColorFloat state_color =
+            traffic_light.state == TrafficLightState::Red ? utils::ColorFloat{1.0f, 0.1f, 0.1f, 1.0f} :
+            traffic_light.state == TrafficLightState::Yellow ? utils::ColorFloat{1.0f, 0.85f, 0.0f, 1.0f} :
+            utils::ColorFloat{0.1f, 1.0f, 0.1f, 1.0f};
+        const utils::ColorFloat normal_color{1.0f, 1.0f, 1.0f, 0.6f};
+
+        draw_list_->line(traffic_light.normal_stop_left, traffic_light.normal_stop_right, 1.0f, 3.0f, normal_color);
+        draw_list_->line(traffic_light.real_stop_left, traffic_light.real_stop_right, 1.0f, 6.0f, state_color);
+
+        const auto to_view = [&](const utils::Coordinates& point) {
+            return top_down_view_point(point, camera_coords, display_frame.size(), 25);
+        };
+        cv::line(display_frame, to_view(traffic_light.normal_stop_left), to_view(traffic_light.normal_stop_right), cv::Scalar(200, 200, 200), 1);
+        cv::line(
+            display_frame,
+            to_view(traffic_light.real_stop_left),
+            to_view(traffic_light.real_stop_right),
+            cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255),
+            3
+        );
+        cv::circle(display_frame, to_view(traffic_light.light_position), 4, cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255), 1);
+    }
 
     cv::circle(
         display_frame,

@@ -42,6 +42,11 @@ constexpr float standstill_speed = 1.0f;
 constexpr float jerk_release = 2.5f;
 constexpr float jerk_accelerating = 1.5f;
 
+// the stop distance used for the deceleration never gets smaller than this
+constexpr float stop_minimum_distance = 0.5f;
+// a vehicle that stands (or is slower than the stop speed) this close to the stop line does not accelerate again, it would overshoot the line
+constexpr float stop_restart_distance = 3.0f;
+
 // a lead that disappears from the detection is kept for this long
 constexpr float lead_hold_seconds = 0.5f;
 // a lead only counts after it has been detected without a gap for this long, so that single
@@ -141,6 +146,20 @@ PlannerOutput AccelerationPlanner::update(const PlannerInput& input) {
         desired = min(desired, -input.conflict_deceleration);
     }
 
+    if (input.has_stop) {
+        const float remaining_distance = max(input.stop_distance - speed * reaction_seconds, 0.0f);
+        const float stop_speed = sqrt(2.0f * comfortable_deceleration * remaining_distance);
+
+        float stop_acceleration;
+        if (speed >= stop_speed || stop_speed < 1.0f || input.stop_distance <= stop_restart_distance) {
+            const float braking_distance = max(remaining_distance, stop_minimum_distance);
+            stop_acceleration = -speed * speed / (2.0f * braking_distance);
+        } else {
+            stop_acceleration = free_maximum_acceleration * (1.0f - pow(speed / stop_speed, speed_exponent));
+        }
+        desired = min(desired, stop_acceleration);
+    }
+
     desired = clamp(desired, -strongest_deceleration, free_maximum_acceleration);
     if (!input.allow_hard && input.conflict_deceleration < conflict_minimum_deceleration) {
         desired = max(desired, -moderate_deceleration);
@@ -167,6 +186,6 @@ PlannerOutput AccelerationPlanner::update(const PlannerInput& input) {
     }
 
     output.target_acceleration = command_;
-    output.mode = !has_lead ? PlanMode::Free : (desired < -3.0f ? PlanMode::Hard : desired < -1.5f ? PlanMode::Firm : PlanMode::Comfort);
+    output.mode = !has_lead && !input.has_stop ? PlanMode::Free : (desired < -3.0f ? PlanMode::Hard : desired < -1.5f ? PlanMode::Firm : PlanMode::Comfort);
     return output;
 }

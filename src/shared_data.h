@@ -16,11 +16,12 @@
 
 
 struct ObjectDetectionData {
+    std::shared_ptr<const cv::Mat> frame;
+    std::shared_ptr<const ets2la_depth::DepthFrame> depth;
     ObjectDetector::Detections objects;
     ets2la_telemetry::Telemetry telemetry;
     uint64_t frame_index = 0;
     uint64_t timestamp_qpc = 0;
-    std::shared_ptr<const ets2la_depth::DepthFrame> depth;
 };
 
 struct PositionEstimationObject {

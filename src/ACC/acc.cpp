@@ -1,5 +1,6 @@
 #include "ACC/acc.h"
 #include "ACC/collision_predictor.h"
+#include "TrafficLight/center_path.h"
 
 #include <format>
 #include <algorithm>
@@ -40,6 +41,10 @@ constexpr float conflict_wait_fraction = 0.9f;
 constexpr float minimum_braking_estimate = 3.0f;
 constexpr float emergency_braking = 8.0f;
 constexpr float turn_speed = 25.0f / 3.6f;
+// traffic light data older than this is not used
+constexpr double traffic_light_maximum_age = 0.5;
+// a yellow light is only stopped for when the constant deceleration to the stop line is at most this (m/s^2)
+constexpr float yellow_maximum_deceleration = 3.0f;
 
 struct ACC::LeadVehicle {
     float distance = numeric_limits<float>::max();
@@ -230,11 +235,12 @@ shared_data_(shared_data)
 void ACC::draw_overlay(
     const float set_speed,
     const LeadVehicle lead,
-    const PlannerOutput& plan
+    const PlannerOutput& plan,
+    const wstring& traffic_light_text
 ) {
     draw_list_->rectangle(
         utils::ScreenCoordinates{0, 0},
-        utils::ScreenCoordinates(250, 185),
+        utils::ScreenCoordinates(250, 205),
         0,
         -1,
         utils::ColorFloat{0, 0, 0, 0.5}
@@ -243,11 +249,11 @@ void ACC::draw_overlay(
     draw_list_->rectangle(
         utils::ScreenCoordinates{
             10,
-            160
+            180
         },
         utils::ScreenCoordinates{
             10 + controller_.get(ets2la_controller::Axis::throttle) * 200,
-            165
+            185
         },
         0,
         -1,
@@ -256,11 +262,11 @@ void ACC::draw_overlay(
     draw_list_->rectangle(
         utils::ScreenCoordinates{
             10,
-            160
+            180
         },
         utils::ScreenCoordinates{
             210,
-            165
+            185
         },
         0,
         -1,
@@ -270,11 +276,11 @@ void ACC::draw_overlay(
     draw_list_->rectangle(
         utils::ScreenCoordinates{
             10,
-            170
+            190
         },
         utils::ScreenCoordinates{
             10 + controller_.get(ets2la_controller::Axis::brake) * 200,
-            175
+            195
         },
         0,
         -1,
@@ -283,11 +289,11 @@ void ACC::draw_overlay(
     draw_list_->rectangle(
         utils::ScreenCoordinates{
             10,
-            170
+            190
         },
         utils::ScreenCoordinates{
             210,
-            175
+            195
         },
         0,
         -1,
@@ -296,7 +302,7 @@ void ACC::draw_overlay(
 
     const wchar_t* mode_names[] = {L"Free", L"Comfort", L"Firm", L"Hard"};
     draw_list_->text(
-        format(L"ACC: {}\nSpeed: {:.1f} km/h (set {:.1f})\nTarget Acceleration: {:.2f} m/s^2\nCurrent Acceleration: {:.2f} m/s^2\nBraking Plan: {}\nLead Vehicle: {}\nDistance: {:.1f} m\nLead Speed: {:.1f} km/h",
+        format(L"ACC: {}\nSpeed: {:.1f} km/h (set {:.1f})\nTarget Acceleration: {:.2f} m/s^2\nCurrent Acceleration: {:.2f} m/s^2\nBraking Plan: {}\nLead Vehicle: {}\nDistance: {:.1f} m\nLead Speed: {:.1f} km/h\nTraffic Light: {}",
             enabled_ ? L"Enabled" : L"Disabled",
             telemetry_.truck.speed * 3.6f,
             set_speed * 3.6f,
@@ -305,7 +311,8 @@ void ACC::draw_overlay(
             mode_names[static_cast<int>(plan.mode)],
             lead.id >= 0 ? to_wstring(lead.id) : L"None",
             lead.distance < 10e3 ? lead.distance : 0.0f,
-            lead.id >= 0 ? lead_speed_filtered_ * 3.6f : 0.0f
+            lead.id >= 0 ? lead_speed_filtered_ * 3.6f : 0.0f,
+            traffic_light_text
         ),
         10.0f,
         26.0f,
@@ -519,6 +526,35 @@ bool ACC::update() {
     lead_speed_filtered_ = lead.id >= 0 ? lead.speed : 0.0f;
     lead_acceleration_filtered_ = lead.id >= 0 ? lead.acceleration : 0.0f;
 
+    // where the truck has to stop for a traffic light
+    bool has_stop = false;
+    float stop_distance = 0.0f;
+    wstring traffic_light_text = L"None";
+    TrafficLightState light_state = TrafficLightState::Unknown;
+    const auto traffic_light = shared_data_.get<TrafficLightData>("traffic_light");
+    if (traffic_light && traffic_light->valid &&
+        utils::get_time_seconds() - traffic_light->timestamp_seconds < traffic_light_maximum_age) {
+        const CenterPath path(trajectories);
+        double normal_along = 0.0;
+        double real_along = 0.0;
+        double lateral = 0.0;
+        if (path.project(traffic_light->normal_stop_point, normal_along, lateral) &&
+            path.project(traffic_light->real_stop_point, real_along, lateral) &&
+            normal_along > -1.0) {
+            light_state = traffic_light->state;
+            stop_distance = static_cast<float>(real_along);
+            if (light_state == TrafficLightState::Yellow && previous_light_state_ != TrafficLightState::Yellow) {
+                const float required = ego_speed * ego_speed / (2.0f * max(stop_distance, 0.5f));
+                stop_for_yellow_ = required <= yellow_maximum_deceleration;
+            }
+            has_stop = light_state == TrafficLightState::Red ||
+                (light_state == TrafficLightState::Yellow && stop_for_yellow_);
+            const wchar_t* state_names[] = {L"Unknown", L"Red", L"Yellow", L"Green"};
+            traffic_light_text = format(L"{}, stop in {:.1f} m", state_names[static_cast<int>(light_state)], stop_distance);
+        }
+    }
+    previous_light_state_ = light_state;
+
     PlannerOutput plan;
     if (telemetry_.game.paused) {
         controller_.target_acceleration.reset();
@@ -539,12 +575,14 @@ bool ACC::update() {
         input.capability = controller_.capability();
         input.allow_hard = lead.speed_uncertainty < hard_braking_uncertainty || lead.distance < hard_braking_gap;
         input.conflict_deceleration = conflict_filtered_;
+        input.has_stop = has_stop;
+        input.stop_distance = stop_distance;
 
         plan = planner_.update(input);
         controller_.target_acceleration = plan.target_acceleration;
     }
 
-    draw_overlay(set_speed, lead, plan);
+    draw_overlay(set_speed, lead, plan, traffic_light_text);
 
     controller_.update();
     return true;

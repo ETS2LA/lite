@@ -2,6 +2,7 @@
 
 #include "PositionEstimation/ground_projection.h"
 #include "PositionEstimation/depth_distance.h"
+#include "TrafficLight/traffic_light_estimator.h"
 #include "WheelTrajectory/wheel_trajectory.h"
 #include "shared_data.h"
 #include "tracker.h"
@@ -49,6 +50,7 @@ private:
     utils::Timer timer_;
 
     WheelTrajectory wheel_trajectory_;
+    TrafficLightEstimator traffic_light_estimator_;
 
     cv::Mat frame_;
     cv::Mat frame_gray_;

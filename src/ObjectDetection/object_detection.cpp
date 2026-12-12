@@ -18,8 +18,6 @@ namespace {
 ets2la_capture::SyncedFrame capture_frame;
 ets2la_capture::SyncedReader reader;
 ets2la_depth::DepthReader depth_reader;
-cv::Mat frame;
-
 vector<int> class_aware_nms(
     const vector<cv::Rect>& boxes,
     const vector<float>& scores,
@@ -234,6 +232,8 @@ void ObjectDetector::run() {
 
     auto& frame_data = capture_frame.frame;
     cv::Mat native(int(frame_data.height), int(frame_data.width), CV_8UC4, frame_data.data.data(), frame_data.stride);
+    auto frame_pointer = make_shared<cv::Mat>();
+    cv::Mat& frame = *frame_pointer;
     if (frame_data.layout() == ets2la_capture::PixelLayout::RGBA8) {
         cv::cvtColor(native, frame, cv::COLOR_RGBA2BGR);
     } else {
@@ -249,10 +249,11 @@ void ObjectDetector::run() {
     }
 
     shared_data_.set("object_detection", ObjectDetectionData{
+        .frame = frame_pointer,
+        .depth = move(depth),
         .objects = infer(frame),
         .telemetry = capture_frame.telemetry,
         .frame_index = frame_data.frame_index,
-        .timestamp_qpc = frame_data.timestamp_qpc,
-        .depth = move(depth)
+        .timestamp_qpc = frame_data.timestamp_qpc
     });
 }

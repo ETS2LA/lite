@@ -79,11 +79,11 @@ pair<float, float> NavigationDetection::get_lane_position(const vector<int>& lan
 }
 
 
-NavigationDetection::NavigationDetection(SharedData& shared_data, AR *ar):
-shared_data_(shared_data)
+NavigationDetection::NavigationDetection(SharedData& shared_data, Controller& controller, AR *ar):
+shared_data_(shared_data),
+controller_(controller)
 {
     draw_list_ = ar->get_draw_list("navigation_detection");
-    controller_.gamepad_mode = true;
 
     input_.register_key_binding(
         KeyBinding{
@@ -94,7 +94,6 @@ shared_data_(shared_data)
                     utils::find_window(L"Navigation Detection", {}),
                     control_enabled_ ? RGB(0, 255, 0) : RGB(255, 0, 0)
                 );
-                controller_.enabled(control_enabled_);
             }
         }
     );
@@ -102,21 +101,31 @@ shared_data_(shared_data)
 
 
 void NavigationDetection::update() {
-    double current_time = utils::get_time_seconds();
+    input_.update();
+    if (!control_enabled_) {
+        controller_.set_steering(nullopt);
+        last_correction_ = 0.0f;
+    }
 
-    if (!reader_.get(capture_frame_, 1000)) {
+    if (!reader_.get(capture_frame_, 200)) {
+        controller_.set_steering(nullopt);
         return;
     }
+    const double current_time = utils::get_time_seconds();
 
     auto& frame_data = capture_frame_.frame;
     cv::Mat native(int(frame_data.height), int(frame_data.width), CV_8UC4, frame_data.data.data(), frame_data.stride);
+    const utils::ScreenArea route_advisor = utils::get_route_advisor_position(native, true);
     if (frame_data.layout() == ets2la_capture::PixelLayout::RGBA8) {
+        utils::apply_route_advisor_crop(native, true);
         cv::cvtColor(native, frame_, cv::COLOR_RGBA2BGR);
     } else {
+        utils::apply_route_advisor_crop(native, true);
         cv::cvtColor(native, frame_, cv::COLOR_BGRA2BGR);
     }
 
     if (!capture_frame_.telemetry.valid) {
+        controller_.set_steering(nullopt);
         return;
     }
     telemetry_ = capture_frame_.telemetry;
@@ -125,13 +134,6 @@ void NavigationDetection::update() {
 
     indicator_left_ = telemetry_.truck.left_blinker;
     indicator_right_ = telemetry_.truck.right_blinker;
-
-    utils::ScreenArea route_advisor = utils::get_route_advisor_position(
-        frame_,
-        true
-    );
-
-    utils::apply_route_advisor_crop(frame_, true);
 
     // remove speed limit icon
     const int inverse_roi_width = static_cast<int>(round(frame_.cols / 7.7f));
@@ -319,53 +321,47 @@ void NavigationDetection::update() {
     }
 
 
-    // check for input updates
-    input_.update();
-
     if (control_enabled_) {
-        correction = last_correction_ + (correction - last_correction_) / 1.5f;
+        const float elapsed_seconds = static_cast<float>(min(current_time - last_steering_time_, 0.2));
+        const float smoothing_weight = 1.0f - pow(1.0f / 3.0f, elapsed_seconds * 20.0f);
+        correction = last_correction_ + (correction - last_correction_) * smoothing_weight;
         last_correction_ = correction;
+        last_steering_time_ = current_time;
 
         if (telemetry_.truck.speed > -0.1f) {
-            controller_.steering = -correction;
+            controller_.set_steering(-correction);
         } else {
-            controller_.steering = correction;
+            controller_.set_steering(correction);
         }
 
         // handle indicators for turns
         if (turn_ahead_direction_ == TURN_LEFT && !indicator_left_ && !indicator_left_wait_for_response_) {
-            controller_.set(ets2la_controller::Button::blinker_left, true);
+            controller_.press(ets2la_controller::Button::blinker_left);
             indicator_left_wait_for_response_ = true;
             indicator_left_response_timer_ = current_time;
         }
         if (turn_ahead_direction_ == TURN_RIGHT && !indicator_right_ && !indicator_right_wait_for_response_) {
-            controller_.set(ets2la_controller::Button::blinker_right, true);
+            controller_.press(ets2la_controller::Button::blinker_right);
             indicator_right_wait_for_response_ = true;
             indicator_right_response_timer_ = current_time;
         }
 
         // handle indicators for lane changes
         if (lane_change_progress_ == 1.0f && indicator_left_ && !indicator_left_wait_for_response_ && !indicator_changed_by_code) {
-            controller_.set(ets2la_controller::Button::blinker_left, true);
+            controller_.press(ets2la_controller::Button::blinker_left);
             indicator_left_wait_for_response_ = true;
             indicator_left_response_timer_ = current_time;
         }
         if (lane_change_progress_ == 1.0f && indicator_right_ && !indicator_right_wait_for_response_ && !indicator_changed_by_code) {
-            controller_.set(ets2la_controller::Button::blinker_right, true);
+            controller_.press(ets2la_controller::Button::blinker_right);
             indicator_right_wait_for_response_ = true;
             indicator_right_response_timer_ = current_time;
         }
-    } else {
-        last_correction_ = 0.0f;
-        controller_.steering = 0.0f;
     }
 
 
     last_indicator_left_ = indicator_left_;
     last_indicator_right_ = indicator_right_;
-
-    // send controller updates to game
-    controller_.update();
 
     NavigationDetectionData navigation_detection_data{
         .turn = turn_ahead_direction_

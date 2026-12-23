@@ -216,8 +216,9 @@ void ACC::update_lead(
 }
 
 
-ACC::ACC(SharedData& shared_data, AR *ar):
-shared_data_(shared_data)
+ACC::ACC(SharedData& shared_data, Controller& controller, AR *ar):
+shared_data_(shared_data),
+controller_(controller)
 {
     draw_list_ = ar->get_draw_list("acc");
 
@@ -326,16 +327,22 @@ void ACC::draw_overlay(
 bool ACC::update() {
     input_.update();
 
-    controller_.enabled(enabled_);
     if (!enabled_) {
+        controller_.set_target_acceleration(nullopt);
         planner_.reset();
         draw_overlay(0, {}, {});
         return false;
     }
 
-    if (!telemetry_reader_.get_telemetry(telemetry_, 0)) {
-        controller_.target_acceleration.reset();
-        controller_.update();
+    const bool has_telemetry = telemetry_reader_.get_latest_telemetry(telemetry_);
+    const double current_time = utils::get_time_seconds();
+    if (has_telemetry && telemetry_.frame_index != last_telemetry_frame_index_) {
+        last_telemetry_frame_index_ = telemetry_.frame_index;
+        last_telemetry_time_ = current_time;
+    } else if (has_telemetry && current_time - last_telemetry_time_ < 0.5) {
+        return true;
+    } else {
+        controller_.set_target_acceleration(nullopt);
         planner_.reset();
         draw_overlay(0, {}, {});
         return false;
@@ -557,7 +564,7 @@ bool ACC::update() {
 
     PlannerOutput plan;
     if (telemetry_.game.paused) {
-        controller_.target_acceleration.reset();
+        controller_.set_target_acceleration(nullopt);
         planner_.reset();
     } else {
         PlannerInput input;
@@ -579,11 +586,10 @@ bool ACC::update() {
         input.stop_distance = stop_distance;
 
         plan = planner_.update(input);
-        controller_.target_acceleration = plan.target_acceleration;
+        controller_.set_target_acceleration(plan.target_acceleration);
     }
 
     draw_overlay(set_speed, lead, plan, traffic_light_text);
 
-    controller_.update();
     return true;
 }

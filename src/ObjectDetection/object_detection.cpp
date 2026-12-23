@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <numeric>
+#include <future>
 #include <array>
 
 using namespace std;
@@ -240,18 +241,25 @@ void ObjectDetector::run() {
         cv::cvtColor(native, frame, cv::COLOR_BGRA2BGR);
     }
 
-    shared_ptr<const ets2la_depth::DepthFrame> depth;
+    future<shared_ptr<const ets2la_depth::DepthFrame>> depth_future;
     if (config_.fetch_depth) {
-        auto depth_frame = make_shared<ets2la_depth::DepthFrame>();
-        if (depth_reader.get_frame_near(*depth_frame, frame_data.timestamp_qpc, 25.0, 40)) {
-            depth = move(depth_frame);
-        }
+        depth_future = async(launch::async, [timestamp_qpc = frame_data.timestamp_qpc]() {
+            shared_ptr<const ets2la_depth::DepthFrame> result;
+            auto depth_frame = make_shared<ets2la_depth::DepthFrame>();
+            if (depth_reader.get_frame_near(*depth_frame, timestamp_qpc, 25.0, 40)) {
+                result = move(depth_frame);
+            }
+            return result;
+        });
     }
+
+    Detections objects = infer(frame);
+    shared_ptr<const ets2la_depth::DepthFrame> depth = depth_future.valid() ? depth_future.get() : nullptr;
 
     shared_data_.set("object_detection", ObjectDetectionData{
         .frame = frame_pointer,
         .depth = move(depth),
-        .objects = infer(frame),
+        .objects = move(objects),
         .telemetry = capture_frame.telemetry,
         .frame_index = frame_data.frame_index,
         .timestamp_qpc = frame_data.timestamp_qpc

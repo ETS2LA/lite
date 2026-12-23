@@ -1,6 +1,7 @@
 ﻿#include "NavigationDetection/navigation_detection.h"
 #include "PositionEstimation/position_estimation.h"
 #include "ObjectDetection/object_detection.h"
+#include "Controller/controller.h"
 #include "shared_data.h"
 #include "ACC/acc.h"
 #include "utils.h"
@@ -13,6 +14,7 @@
 
 int main() {
     SharedData shared_data;
+    Controller controller;
 
     std::promise<std::shared_ptr<AR>> ar_ready;
     auto ar_future = ar_ready.get_future();
@@ -55,7 +57,11 @@ int main() {
     object_detection_thread.detach();
 
     std::thread position_estimation_thread([&shared_data, ar]() {
-        PositionEstimation position_estimation(shared_data, ar.get());
+        PositionEstimation position_estimation(
+            shared_data,
+            ar.get(),
+            DistanceMethod::DepthMap
+        );
 
         while (true) {
             position_estimation.run();
@@ -63,13 +69,32 @@ int main() {
     });
     position_estimation_thread.detach();
 
-    utils::Timer timer;
-    NavigationDetection navigation_detection(shared_data, ar.get());
-    ACC acc(shared_data, ar.get());
-    while (true) {
-        navigation_detection.update();
-        acc.update();
+    std::thread navigation_detection_thread([&shared_data, &controller, ar]() {
+        NavigationDetection navigation_detection(shared_data, controller, ar.get());
 
+        utils::Timer timer;
+        while (true) {
+            navigation_detection.update();
+
+            timer.limit_fps(20.0f);
+        }
+    });
+    navigation_detection_thread.detach();
+
+    std::thread acc_thread([&shared_data, &controller, ar]() {
+        ACC acc(shared_data, controller, ar.get());
+
+        utils::Timer timer;
+        while (true) {
+            acc.update();
+
+            timer.limit_fps(60.0f);
+        }
+    });
+    acc_thread.detach();
+
+    utils::Timer timer;
+    while (true) {
         timer.limit_fps(20.0f);
     }
 

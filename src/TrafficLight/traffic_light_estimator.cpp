@@ -192,8 +192,9 @@ TrafficLightData TrafficLightEstimator::update(
         }
     }
 
-    const auto stop_points = [&](const Candidate& candidate, double& normal_along, double& real_along) {
-        normal_along = candidate.along - stop_before_light_distance;
+    const auto stop_points = [&](const Candidate& candidate, double& stop_line_along, double& normal_along, double& real_along) {
+        stop_line_along = candidate.along;
+        normal_along = stop_line_along - stop_before_light_distance;
         real_along = min(normal_along, 0.0);
         for (double along = normal_along; along >= 0.0; along -= 0.5) {
             if (light_visible_when_stopped(
@@ -206,20 +207,23 @@ TrafficLightData TrafficLightEstimator::update(
     };
 
     Candidate stop_light = selected;
+    double stop_line_along = 0.0;
     double normal_along = 0.0;
     double real_along = 0.0;
-    stop_points(selected, normal_along, real_along);
+    stop_points(selected, stop_line_along, normal_along, real_along);
 
     for (const auto& other : readable_candidates) {
         if (other.state != selected.state || other.id == selected.id ||
             other.along > selected.along + stop_line_extension_distance) {
             continue;
         }
+        double other_stop_line_along = 0.0;
         double other_normal_along = 0.0;
         double other_real_along = 0.0;
-        stop_points(other, other_normal_along, other_real_along);
+        stop_points(other, other_stop_line_along, other_normal_along, other_real_along);
         if (other_real_along > real_along) {
             stop_light = other;
+            stop_line_along = other_stop_line_along;
             normal_along = other_normal_along;
             real_along = other_real_along;
         }
@@ -235,6 +239,8 @@ TrafficLightData TrafficLightEstimator::update(
     result.state = selected.state;
     result.light_id = stop_light.id;
     result.light_position = stop_light.position;
+    result.stop_line_left = path.left_at(stop_line_along);
+    result.stop_line_right = path.right_at(stop_line_along);
     result.normal_stop_point = path.center_at(normal_along);
     result.normal_stop_left = path.left_at(normal_along);
     result.normal_stop_right = path.right_at(normal_along);

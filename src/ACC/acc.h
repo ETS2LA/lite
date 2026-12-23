@@ -17,7 +17,7 @@
 
 class ACC {
 public:
-    ACC(SharedData& shared_data, AR *ar);
+    ACC(SharedData& shared_data, Controller& controller, AR *ar);
     bool update();
 
 private:
@@ -47,9 +47,11 @@ private:
     ets2la_telemetry::Telemetry telemetry_;
     WheelTrajectory wheel_trajectory_;
     InputHandler input_;
-    Controller controller_;
+    Controller& controller_;
     AccelerationPlanner planner_;
     bool enabled_ = true;
+    uint64_t last_telemetry_frame_index_ = 0;
+    double last_telemetry_time_ = 0.0;
 
     float speed_limit_ = 0.0f;
     VehicleTracker tracker_;

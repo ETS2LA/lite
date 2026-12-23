@@ -84,7 +84,7 @@ void PositionEstimation::draw(const vector<Tracker::Object>& objects) const {
             format("{} (coasting)", class_name) :
             format("{} {:.2f}", class_name, obj.confidence);
         const wstring wide_label(label.begin(), label.end());
-        draw_list_->text(wide_label, left, top - 14, 13.0f, color);
+        draw_list_->text(wide_label, left, top - 5, 13.0f, color);
     }
 }
 
@@ -203,11 +203,45 @@ void PositionEstimation::run() {
     );
     draw(objects);
 
+    PositionEstimationData position_estimation_data;
+    position_estimation_data.objects.reserve(objects.size());
+    position_estimation_data.frame_index = telemetry_.frame_index;
+    position_estimation_data.timestamp_qpc = telemetry_.timestamp_qpc;
+
+    for (auto& obj : objects) {
+        const auto position = estimate_position(
+            camera_coords,
+            obj,
+            object_detection_data->objects.frame_width,
+            object_detection_data->objects.frame_height,
+            object_detection_data->depth.get()
+        );
+
+        position_estimation_data.objects.push_back(PositionEstimationObject{
+            .tracking = obj,
+            .position = position,
+            .position_valid = obj.accuracy >= 0.1f
+        });
+    }
+
+    TrafficLightData traffic_light;
+    if (object_detection_data->frame) {
+        traffic_light = traffic_light_estimator_.update(
+            position_estimation_data.objects,
+            *object_detection_data->frame,
+            camera_coords,
+            telemetry_.truck.speed < 0.5f
+        );
+    }
+
+    shared_data_.set("position_estimation", position_estimation_data);
+    shared_data_.set("traffic_light", traffic_light);
+
     cv::Mat display_frame(500, 500, CV_8UC3, cv::Scalar(0, 0, 0));
     utils::ScreenArea route_advisor_area{};
     bool route_advisor_available = false;
 
-    if (route_advisor_reader_.get_frame(route_advisor_capture_frame_, 1000)) {
+    if (route_advisor_reader_.get_latest_frame(route_advisor_capture_frame_)) {
         cv::Mat native(
             static_cast<int>(route_advisor_capture_frame_.height),
             static_cast<int>(route_advisor_capture_frame_.width),
@@ -215,14 +249,14 @@ void PositionEstimation::run() {
             route_advisor_capture_frame_.data.data(),
             route_advisor_capture_frame_.stride
         );
+        route_advisor_area = utils::get_route_advisor_position(native, true);
+        utils::apply_route_advisor_crop(native, true);
         if (route_advisor_capture_frame_.layout() == ets2la_capture::PixelLayout::RGBA8) {
             cv::cvtColor(native, frame_, cv::COLOR_RGBA2BGR);
         } else {
             cv::cvtColor(native, frame_, cv::COLOR_BGRA2BGR);
         }
 
-        route_advisor_area = utils::get_route_advisor_position(frame_, true);
-        utils::apply_route_advisor_crop(frame_, true);
         route_advisor_available = !frame_.empty();
 
         const cv::Mat route_advisor = utils::warp_route_advisor_to_top_down(
@@ -251,31 +285,12 @@ void PositionEstimation::run() {
         object_detection_data->objects.frame_height
     );
 
-    PositionEstimationData position_estimation_data;
-    position_estimation_data.objects.reserve(objects.size());
-    position_estimation_data.frame_index = telemetry_.frame_index;
-    position_estimation_data.timestamp_qpc = telemetry_.timestamp_qpc;
-
-    for (auto& obj : objects) {
+    for (const auto& object : position_estimation_data.objects) {
+        const auto& obj = object.tracking;
+        const auto& position = object.position;
         const utils::ColorFloat color = object_classes::color_float(obj.class_id);
 
-        auto position = estimate_position(
-            camera_coords,
-            obj,
-            object_detection_data->objects.frame_width,
-            object_detection_data->objects.frame_height,
-            object_detection_data->depth.get()
-        );
-
-        const bool position_valid = obj.accuracy >= 0.1f;
-
-        position_estimation_data.objects.push_back(PositionEstimationObject{
-            .tracking = obj,
-            .position = position,
-            .position_valid = position_valid
-        });
-
-        if (!position_valid) {
+        if (!object.position_valid) {
             continue;
         }
 
@@ -368,19 +383,6 @@ void PositionEstimation::run() {
         }
     }
 
-    TrafficLightData traffic_light;
-    if (object_detection_data->frame) {
-        traffic_light = traffic_light_estimator_.update(
-            position_estimation_data.objects,
-            *object_detection_data->frame,
-            camera_coords,
-            telemetry_.truck.speed < 0.5f
-        );
-    }
-
-    shared_data_.set("position_estimation", move(position_estimation_data));
-    shared_data_.set("traffic_light", traffic_light);
-
     wheel_trajectory_.draw_clear();
     wheel_trajectory_.draw_front();
     wheel_trajectory_.draw_publish();
@@ -406,21 +408,47 @@ void PositionEstimation::run() {
             utils::ColorFloat{0.1f, 1.0f, 0.1f, 1.0f};
         const utils::ColorFloat normal_color{1.0f, 1.0f, 1.0f, 0.6f};
 
-        draw_list_->line(traffic_light.normal_stop_left, traffic_light.normal_stop_right, 1.0f, 3.0f, normal_color);
-        draw_list_->line(traffic_light.real_stop_left, traffic_light.real_stop_right, 1.0f, 6.0f, state_color);
+        draw_list_->line(
+            traffic_light.stop_line_left,
+            traffic_light.stop_line_right,
+            1.0f,
+            3.0f,
+            normal_color,
+            true
+        );
+        draw_list_->line(
+            traffic_light.real_stop_left,
+            traffic_light.real_stop_right,
+            1.0f,
+            3.0f,
+            state_color,
+            true
+        );
 
         const auto to_view = [&](const utils::Coordinates& point) {
             return top_down_view_point(point, camera_coords, display_frame.size(), 25);
         };
-        cv::line(display_frame, to_view(traffic_light.normal_stop_left), to_view(traffic_light.normal_stop_right), cv::Scalar(200, 200, 200), 1);
+        cv::line(
+            display_frame,
+            to_view(traffic_light.stop_line_left),
+            to_view(traffic_light.stop_line_right),
+            cv::Scalar(200, 200, 200),
+            1
+        );
         cv::line(
             display_frame,
             to_view(traffic_light.real_stop_left),
             to_view(traffic_light.real_stop_right),
             cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255),
-            3
+            1
         );
-        cv::circle(display_frame, to_view(traffic_light.light_position), 4, cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255), 1);
+        cv::circle(
+            display_frame,
+            to_view(traffic_light.light_position),
+            4,
+            cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255),
+            1
+        );
     }
 
     cv::circle(

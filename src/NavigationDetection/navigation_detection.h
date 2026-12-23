@@ -17,7 +17,7 @@ class SharedData;
 
 class NavigationDetection {
 public:
-    NavigationDetection(SharedData& shared_data, AR *ar);
+    NavigationDetection(SharedData& shared_data, Controller& controller, AR *ar);
     void update();
 
 private:
@@ -33,7 +33,7 @@ private:
     std::shared_ptr<DrawList> draw_list_;
     ets2la_telemetry::Telemetry telemetry_;
     InputHandler input_;
-    Controller controller_;
+    Controller& controller_;
 
     cv::Mat frame_;
     cv::Mat mask_red_;
@@ -47,6 +47,7 @@ private:
 
     bool control_enabled_ = true;
     float last_correction_ = 0.0f;
+    double last_steering_time_ = 0.0;
     int detection_offset_lane_y_ = 0;
 
     int lane_change_current_lane_ = 0;

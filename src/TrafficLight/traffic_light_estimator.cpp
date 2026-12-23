@@ -88,17 +88,26 @@ bool TrafficLightEstimator::light_visible_when_stopped(
     virtual_camera.y = camera_coords.y + (path_point.y - current_path_point.y);
     virtual_camera.yaw = camera_coords.yaw - static_cast<float>(heading_change);
 
-    const auto project = [&](const double height_offset) {
-        return utils::convert_to_screen_coordinate(
-            {light.position.x, light.position.y + height_offset, light.position.z},
-            virtual_camera, frame_width, frame_height
-        );
-    };
-    const utils::ScreenProjection top = project(light.half_height);
-    const utils::ScreenProjection bottom = project(-light.half_height);
-    return top.view_depth > 0.0 && bottom.view_depth > 0.0 &&
-        top.coordinates.x >= 0.0 && top.coordinates.x <= frame_width &&
-        top.coordinates.y >= 0.0 && bottom.coordinates.y <= frame_height;
+    const double right_x = -stopped_z;
+    const double right_z = stopped_x;
+    for (const double width_offset : {-light.half_width, light.half_width}) {
+        for (const double height_offset : {-light.half_height, light.half_height}) {
+            const utils::ScreenProjection corner = utils::convert_to_screen_coordinate(
+                {
+                    light.position.x + right_x * width_offset,
+                    light.position.y + height_offset,
+                    light.position.z + right_z * width_offset
+                },
+                virtual_camera, frame_width, frame_height
+            );
+            if (corner.view_depth <= 0.0 ||
+                corner.coordinates.x < 0.0 || corner.coordinates.x > frame_width ||
+                corner.coordinates.y < 0.0 || corner.coordinates.y > frame_height) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 
@@ -141,6 +150,7 @@ TrafficLightData TrafficLightEstimator::update(
             candidate.position, camera_coords, frame.cols, frame.rows
         );
         const double focal_length_pixels = frame.rows * (4.0 / 3.0) / 2.0 / tan(utils::degrees_to_radians(65.0) / 2.0);
+        candidate.half_width = 0.5 * box.width * max(now_projection.view_depth, 0.0) / focal_length_pixels;
         candidate.half_height = 0.5 * box.height * max(now_projection.view_depth, 0.0) / focal_length_pixels;
         if (candidate.state != TrafficLightState::Unknown &&
             path.project(candidate.position, candidate.along, candidate.lateral) &&
@@ -196,13 +206,28 @@ TrafficLightData TrafficLightEstimator::update(
         road_line_along = candidate.along;
         const double latest_front_axle_stop_along = road_line_along - front_axle_clearance;
         front_axle_stop_along = min(latest_front_axle_stop_along, 0.0);
+        double previous_along = latest_front_axle_stop_along;
         for (double along = latest_front_axle_stop_along; along >= 0.0; along -= 0.5) {
             if (light_visible_when_stopped(
                 candidate, camera_coords, path, camera_along, camera_lateral, along + overshoot_tolerance, frame.cols, frame.rows
             )) {
-                front_axle_stop_along = along;
+                double visible_along = along;
+                double hidden_along = previous_along;
+                for (int iteration = 0; iteration < 20 && hidden_along - visible_along > 1e-5; ++iteration) {
+                    const double midpoint = 0.5 * (visible_along + hidden_along);
+                    if (light_visible_when_stopped(
+                        candidate, camera_coords, path, camera_along, camera_lateral,
+                        midpoint + overshoot_tolerance, frame.cols, frame.rows
+                    )) {
+                        visible_along = midpoint;
+                    } else {
+                        hidden_along = midpoint;
+                    }
+                }
+                front_axle_stop_along = visible_along;
                 break;
             }
+            previous_along = along;
         }
     };
 

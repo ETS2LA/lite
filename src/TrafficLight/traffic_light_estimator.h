@@ -40,6 +40,7 @@ private:
         TrafficLightState state = TrafficLightState::Unknown;
         double along = 0.0;
         double lateral = 0.0;
+        double half_width = 0.0;
         double half_height = 0.0;
     };
 

@@ -542,14 +542,14 @@ bool ACC::update() {
     if (traffic_light && traffic_light->valid &&
         utils::get_time_seconds() - traffic_light->timestamp_seconds < traffic_light_maximum_age) {
         const CenterPath path(trajectories);
-        double normal_along = 0.0;
-        double real_along = 0.0;
+        double road_stop_line_along = 0.0;
+        double front_axle_stop_along = 0.0;
         double lateral = 0.0;
-        if (path.project(traffic_light->normal_stop_point, normal_along, lateral) &&
-            path.project(traffic_light->real_stop_point, real_along, lateral) &&
-            normal_along > -1.0) {
+        if (path.project(traffic_light->road_stop_line_point, road_stop_line_along, lateral) &&
+            path.project(traffic_light->front_axle_stop_line_point, front_axle_stop_along, lateral) &&
+            road_stop_line_along > 0.0) {
             light_state = traffic_light->state;
-            stop_distance = static_cast<float>(real_along);
+            stop_distance = static_cast<float>(front_axle_stop_along);
             if (light_state == TrafficLightState::Yellow && previous_light_state_ != TrafficLightState::Yellow) {
                 const float required = ego_speed * ego_speed / (2.0f * max(stop_distance, 0.5f));
                 stop_for_yellow_ = required <= yellow_maximum_deceleration;

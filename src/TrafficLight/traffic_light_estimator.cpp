@@ -10,8 +10,8 @@ namespace {
 
 // the traffic light must be at most this far from the center of the path to be ours
 constexpr double maximum_lateral_offset = 5.0;
-// the front axle must be this far from the stop line
-constexpr double stop_before_light_distance = 1.0;
+// keep the front axle stopping line at least this far before the marked stop line on the road
+constexpr double front_axle_clearance = 1.0;
 // the traffic light must still be in the frame when the truck stops this much further than planned
 constexpr double overshoot_tolerance = 1.0;
 // a traffic light that is not readable any more stays ours for this long, then it is dropped
@@ -192,40 +192,37 @@ TrafficLightData TrafficLightEstimator::update(
         }
     }
 
-    const auto stop_points = [&](const Candidate& candidate, double& stop_line_along, double& normal_along, double& real_along) {
-        stop_line_along = candidate.along;
-        normal_along = stop_line_along - stop_before_light_distance;
-        real_along = min(normal_along, 0.0);
-        for (double along = normal_along; along >= 0.0; along -= 0.5) {
+    const auto stop_positions = [&](const Candidate& candidate, double& road_line_along, double& front_axle_stop_along) {
+        road_line_along = candidate.along;
+        const double latest_front_axle_stop_along = road_line_along - front_axle_clearance;
+        front_axle_stop_along = min(latest_front_axle_stop_along, 0.0);
+        for (double along = latest_front_axle_stop_along; along >= 0.0; along -= 0.5) {
             if (light_visible_when_stopped(
                 candidate, camera_coords, path, camera_along, camera_lateral, along + overshoot_tolerance, frame.cols, frame.rows
             )) {
-                real_along = along;
+                front_axle_stop_along = along;
                 break;
             }
         }
     };
 
     Candidate stop_light = selected;
-    double stop_line_along = 0.0;
-    double normal_along = 0.0;
-    double real_along = 0.0;
-    stop_points(selected, stop_line_along, normal_along, real_along);
+    double road_line_along = 0.0;
+    double front_axle_stop_along = 0.0;
+    stop_positions(selected, road_line_along, front_axle_stop_along);
 
     for (const auto& other : readable_candidates) {
         if (other.state != selected.state || other.id == selected.id ||
             other.along > selected.along + stop_line_extension_distance) {
             continue;
         }
-        double other_stop_line_along = 0.0;
-        double other_normal_along = 0.0;
-        double other_real_along = 0.0;
-        stop_points(other, other_stop_line_along, other_normal_along, other_real_along);
-        if (other_real_along > real_along) {
+        double other_road_line_along = 0.0;
+        double other_front_axle_stop_along = 0.0;
+        stop_positions(other, other_road_line_along, other_front_axle_stop_along);
+        if (other_front_axle_stop_along > front_axle_stop_along) {
             stop_light = other;
-            stop_line_along = other_stop_line_along;
-            normal_along = other_normal_along;
-            real_along = other_real_along;
+            road_line_along = other_road_line_along;
+            front_axle_stop_along = other_front_axle_stop_along;
         }
     }
 
@@ -239,14 +236,12 @@ TrafficLightData TrafficLightEstimator::update(
     result.state = selected.state;
     result.light_id = stop_light.id;
     result.light_position = stop_light.position;
-    result.stop_line_left = path.left_at(stop_line_along);
-    result.stop_line_right = path.right_at(stop_line_along);
-    result.normal_stop_point = path.center_at(normal_along);
-    result.normal_stop_left = path.left_at(normal_along);
-    result.normal_stop_right = path.right_at(normal_along);
-    result.real_stop_point = path.center_at(real_along);
-    result.real_stop_left = path.left_at(real_along);
-    result.real_stop_right = path.right_at(real_along);
+    result.road_stop_line_point = path.center_at(road_line_along);
+    result.road_stop_line_left = path.left_at(road_line_along);
+    result.road_stop_line_right = path.right_at(road_line_along);
+    result.front_axle_stop_line_point = path.center_at(front_axle_stop_along);
+    result.front_axle_stop_line_left = path.left_at(front_axle_stop_along);
+    result.front_axle_stop_line_right = path.right_at(front_axle_stop_along);
     result.timestamp_seconds = now_seconds;
     return result;
 }

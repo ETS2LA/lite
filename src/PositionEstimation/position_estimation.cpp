@@ -406,19 +406,19 @@ void PositionEstimation::run() {
             traffic_light.state == TrafficLightState::Red ? utils::ColorFloat{1.0f, 0.1f, 0.1f, 1.0f} :
             traffic_light.state == TrafficLightState::Yellow ? utils::ColorFloat{1.0f, 0.85f, 0.0f, 1.0f} :
             utils::ColorFloat{0.1f, 1.0f, 0.1f, 1.0f};
-        const utils::ColorFloat normal_color{1.0f, 1.0f, 1.0f, 0.6f};
+        const utils::ColorFloat road_line_color{1.0f, 1.0f, 1.0f, 0.6f};
 
         draw_list_->line(
-            traffic_light.stop_line_left,
-            traffic_light.stop_line_right,
+            traffic_light.road_stop_line_left,
+            traffic_light.road_stop_line_right,
             1.0f,
             3.0f,
-            normal_color,
+            road_line_color,
             true
         );
         draw_list_->line(
-            traffic_light.real_stop_left,
-            traffic_light.real_stop_right,
+            traffic_light.front_axle_stop_line_left,
+            traffic_light.front_axle_stop_line_right,
             1.0f,
             3.0f,
             state_color,
@@ -430,15 +430,15 @@ void PositionEstimation::run() {
         };
         cv::line(
             display_frame,
-            to_view(traffic_light.stop_line_left),
-            to_view(traffic_light.stop_line_right),
+            to_view(traffic_light.road_stop_line_left),
+            to_view(traffic_light.road_stop_line_right),
             cv::Scalar(200, 200, 200),
             1
         );
         cv::line(
             display_frame,
-            to_view(traffic_light.real_stop_left),
-            to_view(traffic_light.real_stop_right),
+            to_view(traffic_light.front_axle_stop_line_left),
+            to_view(traffic_light.front_axle_stop_line_right),
             cv::Scalar(state_color.b * 255, state_color.g * 255, state_color.r * 255),
             1
         );

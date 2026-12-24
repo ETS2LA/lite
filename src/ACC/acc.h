@@ -65,6 +65,7 @@ private:
 
     TrafficLightState previous_light_state_ = TrafficLightState::Unknown;
     bool stop_for_yellow_ = false;
+    bool stopping_for_light_ = false;
 
     utils::Timer planner_timer_;
 };

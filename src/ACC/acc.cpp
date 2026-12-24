@@ -546,18 +546,21 @@ bool ACC::update() {
         double front_axle_stop_along = 0.0;
         double lateral = 0.0;
         if (path.project(traffic_light->road_stop_line_point, road_stop_line_along, lateral) &&
-            path.project(traffic_light->front_axle_stop_line_point, front_axle_stop_along, lateral) &&
-            road_stop_line_along > 0.0) {
+            path.project(traffic_light->front_axle_stop_line_point, front_axle_stop_along, lateral)) {
             light_state = traffic_light->state;
             stop_distance = static_cast<float>(front_axle_stop_along);
             if (light_state == TrafficLightState::Yellow && previous_light_state_ != TrafficLightState::Yellow) {
                 const float required = ego_speed * ego_speed / (2.0f * max(stop_distance, 0.5f));
                 stop_for_yellow_ = required <= yellow_maximum_deceleration;
             }
-            has_stop = light_state == TrafficLightState::Red ||
-                (light_state == TrafficLightState::Yellow && stop_for_yellow_);
+            has_stop = (light_state == TrafficLightState::Red ||
+                (light_state == TrafficLightState::Yellow && stop_for_yellow_)) &&
+                (road_stop_line_along > 0.0 || stopping_for_light_);
+            stopping_for_light_ = has_stop;
             const wchar_t* state_names[] = {L"Unknown", L"Red", L"Yellow", L"Green"};
-            traffic_light_text = format(L"{}, stop in {:.1f} m", state_names[static_cast<int>(light_state)], stop_distance);
+            traffic_light_text = stop_distance >= 0.0f ?
+                format(L"{}, stop in {:.1f} m", state_names[static_cast<int>(light_state)], stop_distance) :
+                format(L"{}, over by {:.1f} m", state_names[static_cast<int>(light_state)], -stop_distance);
         }
     }
     previous_light_state_ = light_state;

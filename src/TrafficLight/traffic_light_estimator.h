@@ -42,6 +42,7 @@ private:
         double lateral = 0.0;
         double half_width = 0.0;
         double half_height = 0.0;
+        bool clipped = false;
     };
 
     bool light_visible_when_stopped(
@@ -60,4 +61,5 @@ private:
     bool has_held_ = false;
     Candidate held_;
     double held_last_readable_seconds_ = 0.0;
+    TrafficLightData last_result_;
 };

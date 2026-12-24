@@ -12,6 +12,8 @@ namespace {
 constexpr double maximum_lateral_offset = 5.0;
 // keep the front axle stopping line at least this far before the marked stop line on the road
 constexpr double front_axle_clearance = 1.0;
+// how far behind the truck the stop line is searched when the light is already almost out of the frame
+constexpr double stop_line_search_behind = 10.0;
 // the traffic light must still be in the frame when the truck stops this much further than planned
 constexpr double overshoot_tolerance = 1.0;
 // a traffic light that is not readable any more stays ours for this long, then it is dropped
@@ -22,6 +24,28 @@ constexpr double same_light_distance = 2.0;
 constexpr double equal_alignment_margin = 1.0;
 // a light further down the road than this behind the chosen light cannot move the stop line
 constexpr double stop_line_extension_distance = 10.0;
+// from this distance before the front axle stop line on, the lines stay fixed in the world
+constexpr double freeze_distance = 5.0;
+// the fixed lines are released when the truck is this far away from the road stop line
+constexpr double release_distance = 20.0;
+// fixed lines are only moved forward by another light when it gains at least this much
+constexpr double minimum_line_improvement = 0.5;
+// a box this close to the frame border is probably cut off, so its size and position are wrong
+constexpr int frame_border_pixels = 2;
+
+void set_stop_lines(
+    TrafficLightData& data,
+    const CenterPath& path,
+    const double road_line_along,
+    const double front_axle_stop_along
+) {
+    data.road_stop_line_point = path.center_at(road_line_along);
+    data.road_stop_line_left = path.left_at(road_line_along);
+    data.road_stop_line_right = path.right_at(road_line_along);
+    data.front_axle_stop_line_point = path.center_at(front_axle_stop_along);
+    data.front_axle_stop_line_left = path.left_at(front_axle_stop_along);
+    data.front_axle_stop_line_right = path.right_at(front_axle_stop_along);
+}
 
 }
 
@@ -146,6 +170,10 @@ TrafficLightData TrafficLightEstimator::update(
         candidate.id = object.tracking.id;
         candidate.position = object.position.center;
         candidate.state = classify(frame, box);
+        candidate.clipped = box.x <= frame_border_pixels ||
+            box.y <= frame_border_pixels ||
+            box.x + box.width >= frame.cols - frame_border_pixels ||
+            box.y + box.height >= frame.rows - frame_border_pixels;
         const utils::ScreenProjection now_projection = utils::convert_to_screen_coordinate(
             candidate.position, camera_coords, frame.cols, frame.rows
         );
@@ -159,57 +187,25 @@ TrafficLightData TrafficLightEstimator::update(
         }
     }
 
-    const vector<Candidate> readable_candidates = candidates;
-    const Candidate* live_held = nullptr;
-    Candidate remembered = held_;
-    bool remembered_valid = false;
-    if (has_held_) {
-        for (const auto& candidate : candidates) {
-            if (hypot(hypot(candidate.position.x - held_.position.x, candidate.position.y - held_.position.y),
-                candidate.position.z - held_.position.z) < same_light_distance) {
-                live_held = &candidate;
-                break;
-            }
-        }
-        remembered_valid = path.project(remembered.position, remembered.along, remembered.lateral) &&
-            remembered.along > 0.0 && (standing || abs(remembered.lateral) <= maximum_lateral_offset) &&
-            (live_held || now_seconds - held_last_readable_seconds_ <= lost_light_hold_seconds);
-    }
-    bool using_remembered = false;
-    if (remembered_valid && (standing || !live_held)) {
-        using_remembered = !live_held;
-        const Candidate keep = live_held ? *live_held : remembered;
-        candidates.assign(1, keep);
-    }
-    if (candidates.empty()) {
-        has_held_ = false;
-        return result;
-    }
-
-    double smallest_lateral = abs(candidates.front().lateral);
-    for (const auto& candidate : candidates) {
-        smallest_lateral = min(smallest_lateral, abs(candidate.lateral));
-    }
-    Candidate selected;
-    bool has_selected = false;
-    for (const auto& candidate : candidates) {
-        if (abs(candidate.lateral) > smallest_lateral + equal_alignment_margin) {
-            continue;
-        }
-        if (!has_selected || candidate.along < selected.along) {
-            selected = candidate;
-            has_selected = true;
-        }
-    }
-
-    const auto stop_positions = [&](const Candidate& candidate, double& road_line_along, double& front_axle_stop_along) {
+    const auto stop_positions = [&](
+        const Candidate& candidate,
+        double& road_line_along,
+        double& front_axle_stop_along
+    ) {
         road_line_along = candidate.along;
         const double latest_front_axle_stop_along = road_line_along - front_axle_clearance;
         front_axle_stop_along = min(latest_front_axle_stop_along, 0.0);
         double previous_along = latest_front_axle_stop_along;
-        for (double along = latest_front_axle_stop_along; along >= 0.0; along -= 0.5) {
+        for (double along = latest_front_axle_stop_along; along >= -stop_line_search_behind; along -= 0.5) {
             if (light_visible_when_stopped(
-                candidate, camera_coords, path, camera_along, camera_lateral, along + overshoot_tolerance, frame.cols, frame.rows
+                candidate,
+                camera_coords,
+                path,
+                camera_along,
+                camera_lateral,
+                along + overshoot_tolerance,
+                frame.cols,
+                frame.rows
             )) {
                 double visible_along = along;
                 double hidden_along = previous_along;
@@ -230,6 +226,134 @@ TrafficLightData TrafficLightEstimator::update(
             previous_along = along;
         }
     };
+
+    // past the stop line the light leaves the frame and the lines cannot be estimated again
+    double last_stop_along = 0.0;
+    double last_stop_lateral = 0.0;
+    const utils::Coordinates truck_position = path.center_at(0.0);
+    if (last_result_.valid &&
+        last_result_.state != TrafficLightState::Green &&
+        path.project(last_result_.front_axle_stop_line_point, last_stop_along, last_stop_lateral) &&
+        last_stop_along < freeze_distance &&
+        now_seconds - held_last_readable_seconds_ <= lost_light_hold_seconds &&
+        hypot(
+            last_result_.road_stop_line_point.x - truck_position.x,
+            last_result_.road_stop_line_point.z - truck_position.z
+        ) < release_distance
+    ) {
+        // only the state is still updated as long as it can be read
+        bool own_light_read = false;
+        for (const auto& object : objects) {
+            const utils::Coordinates& position = object.position.center;
+            if (object.tracking.class_id != object_classes::Stoplight || !object.position_valid || object.tracking.is_coasting ||
+                hypot(position.x - last_result_.light_position.x, position.z - last_result_.light_position.z) >= same_light_distance) {
+                continue;
+            }
+            const TrafficLightState state = classify(frame, cv::Rect(
+                cvRound(object.tracking.left_x()),
+                cvRound(object.tracking.y - object.tracking.height * 0.5f),
+                cvRound(object.tracking.width),
+                cvRound(object.tracking.height)
+            ));
+            if (state != TrafficLightState::Unknown) {
+                last_result_.state = state;
+                held_.state = state;
+                held_last_readable_seconds_ = now_seconds;
+                own_light_read = true;
+                break;
+            }
+        }
+        // another light can allow to drive closer to the road stop line
+        double road_along = 0.0;
+        path.project(last_result_.road_stop_line_point, road_along, last_stop_lateral);
+        for (const auto& other : candidates) {
+            if (other.state != last_result_.state || other.clipped || other.along > road_along + stop_line_extension_distance ||
+                hypot(other.position.x - last_result_.light_position.x, other.position.z - last_result_.light_position.z) < same_light_distance) {
+                continue;
+            }
+            double other_road_line_along = 0.0;
+            double other_front_axle_stop_along = 0.0;
+            stop_positions(other, other_road_line_along, other_front_axle_stop_along);
+            if (other_front_axle_stop_along > last_stop_along + minimum_line_improvement) {
+                last_stop_along = other_front_axle_stop_along;
+                set_stop_lines(last_result_, path, other_road_line_along, other_front_axle_stop_along);
+                last_result_.light_id = other.id;
+                last_result_.light_position = other.position;
+                held_ = other;
+                held_last_readable_seconds_ = now_seconds;
+                own_light_read = true;
+            }
+        }
+        // a lost light is forgotten when another one shows the same state
+        if (!own_light_read) {
+            const Candidate* replacement = nullptr;
+            for (const auto& other : candidates) {
+                if (other.state == last_result_.state && other.along <= road_along + stop_line_extension_distance &&
+                    (!replacement || abs(other.lateral) < abs(replacement->lateral))) {
+                    replacement = &other;
+                }
+            }
+            if (replacement) {
+                last_result_.light_id = replacement->id;
+                last_result_.light_position = replacement->position;
+                held_ = *replacement;
+                held_last_readable_seconds_ = now_seconds;
+            }
+        }
+        last_result_.timestamp_seconds = now_seconds;
+        return last_result_;
+    }
+
+    const vector<Candidate> readable_candidates = candidates;
+    const Candidate* live_held = nullptr;
+    Candidate remembered = held_;
+    bool remembered_valid = false;
+    if (has_held_) {
+        for (const auto& candidate : candidates) {
+            if (hypot(hypot(candidate.position.x - held_.position.x, candidate.position.y - held_.position.y),
+                candidate.position.z - held_.position.z) < same_light_distance) {
+                live_held = &candidate;
+                break;
+            }
+        }
+        remembered_valid = path.project(remembered.position, remembered.along, remembered.lateral) &&
+            remembered.along > 0.0 && (standing || abs(remembered.lateral) <= maximum_lateral_offset) &&
+            (live_held || now_seconds - held_last_readable_seconds_ <= lost_light_hold_seconds);
+    }
+    bool using_remembered = false;
+    const auto replaces_held = [&](const Candidate& candidate) {
+        return candidate.state == held_.state && candidate.along <= remembered.along + stop_line_extension_distance;
+    };
+    if (remembered_valid && !live_held && any_of(candidates.begin(), candidates.end(), replaces_held)) {
+        erase_if(candidates, [&](const Candidate& candidate) { return !replaces_held(candidate); });
+        remembered_valid = false;
+    }
+    if (remembered_valid && (standing || !live_held)) {
+        using_remembered = !live_held;
+        const Candidate keep = live_held ? *live_held : remembered;
+        candidates.assign(1, keep);
+    }
+    if (candidates.empty()) {
+        has_held_ = false;
+        last_result_ = result;
+        return result;
+    }
+
+    double smallest_lateral = abs(candidates.front().lateral);
+    for (const auto& candidate : candidates) {
+        smallest_lateral = min(smallest_lateral, abs(candidate.lateral));
+    }
+    Candidate selected;
+    bool has_selected = false;
+    for (const auto& candidate : candidates) {
+        if (abs(candidate.lateral) > smallest_lateral + equal_alignment_margin) {
+            continue;
+        }
+        if (!has_selected || candidate.along < selected.along) {
+            selected = candidate;
+            has_selected = true;
+        }
+    }
 
     Candidate stop_light = selected;
     double road_line_along = 0.0;
@@ -261,12 +385,8 @@ TrafficLightData TrafficLightEstimator::update(
     result.state = selected.state;
     result.light_id = stop_light.id;
     result.light_position = stop_light.position;
-    result.road_stop_line_point = path.center_at(road_line_along);
-    result.road_stop_line_left = path.left_at(road_line_along);
-    result.road_stop_line_right = path.right_at(road_line_along);
-    result.front_axle_stop_line_point = path.center_at(front_axle_stop_along);
-    result.front_axle_stop_line_left = path.left_at(front_axle_stop_along);
-    result.front_axle_stop_line_right = path.right_at(front_axle_stop_along);
+    set_stop_lines(result, path, road_line_along, front_axle_stop_along);
     result.timestamp_seconds = now_seconds;
+    last_result_ = result;
     return result;
 }

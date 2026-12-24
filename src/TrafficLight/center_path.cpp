@@ -62,6 +62,15 @@ bool CenterPath::project(const utils::Coordinates& point, double& along, double&
             lateral = (point_x - closest_x) * (-direction_z) + (point_z - closest_z) * direction_x;
         }
     }
+    double start_x = 0.0;
+    double start_z = 0.0;
+    direction_at(0.0, start_x, start_z);
+    const double behind_along = (point.x - center_[0].x) * start_x + (point.z - center_[0].z) * start_z;
+    const double behind_lateral = (point.z - center_[0].z) * start_x - (point.x - center_[0].x) * start_z;
+    if (behind_along < 0.0 && behind_along > -30.0 && std::abs(behind_lateral) <= 5.0) {
+        along = behind_along;
+        lateral = behind_lateral;
+    }
     return true;
 }
 

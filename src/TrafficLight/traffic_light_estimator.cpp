@@ -25,7 +25,7 @@ constexpr double equal_alignment_margin = 1.0;
 // a light further down the road than this behind the chosen light cannot move the stop line
 constexpr double stop_line_extension_distance = 10.0;
 // from this distance before the front axle stop line on, the lines stay fixed in the world
-constexpr double freeze_distance = 5.0;
+constexpr double freeze_distance = 3.0;
 // the fixed lines are released when the truck is this far away from the road stop line
 constexpr double release_distance = 20.0;
 // fixed lines are only moved forward by another light when it gains at least this much

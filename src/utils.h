@@ -222,10 +222,11 @@ void set_window_outline_color(HWND hwnd, COLORREF color);
 
 double dot_product(const Coordinates& a, const Coordinates& b);
 
-float degrees_to_radians(float degrees);
-float radians_to_degrees(float radians);
-double degrees_to_radians(double degrees);
-double radians_to_degrees(double radians);
+float degrees_to_radians(const float degrees);
+float radians_to_degrees(const float radians);
+double degrees_to_radians(const double degrees);
+double radians_to_degrees(const double radians);
+double calculate_focal_length(const double fov_degrees, const double frame_height);
 
 ScreenProjection convert_to_screen_coordinate(
     const Coordinates& world_coords,

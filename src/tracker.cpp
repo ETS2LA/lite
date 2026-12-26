@@ -220,22 +220,6 @@ vector<Tracker::Object>& Tracker::update(
             obj.y = box_center_y(det.box);
             obj.width = static_cast<float>(det.box.width);
             obj.height = static_cast<float>(det.box.height);
-            obj.angles_left = utils::convert_to_angles(
-                {obj.left_x(), obj.bottom_y()},
-                window_width,
-                window_height
-            );
-            obj.angles_right = utils::convert_to_angles(
-                {obj.right_x(), obj.bottom_y()},
-                window_width,
-                window_height
-            );
-            obj.angles_center = utils::convert_to_angles(
-                {obj.center_x(), obj.y},
-                window_width,
-                window_height
-            );
-            obj.first_camera_coords = camera_coords;
             obj.previous_camera_coords = camera_coords;
             obj.id = new_id;
             obj.class_id = det.class_id;
@@ -487,22 +471,6 @@ vector<Tracker::Object>& Tracker::update(
         obj.y = box_center_y(det.box);
         obj.width = static_cast<float>(det.box.width);
         obj.height = static_cast<float>(det.box.height);
-        obj.angles_left = utils::convert_to_angles(
-            {obj.left_x(), obj.bottom_y()},
-            window_width,
-            window_height
-        );
-        obj.angles_right = utils::convert_to_angles(
-            {obj.right_x(), obj.bottom_y()},
-            window_width,
-            window_height
-        );
-        obj.angles_center = utils::convert_to_angles(
-            {obj.center_x(), obj.y},
-            window_width,
-            window_height
-        );
-        obj.first_camera_coords = camera_coords;
         obj.previous_camera_coords = camera_coords;
         obj.id = new_id;
         obj.class_id = det.class_id;

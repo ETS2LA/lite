@@ -194,7 +194,7 @@ void PositionEstimation::run() {
     );
     last_capture_qpc_ = capture_qpc;
 
-    auto objects = tracker_.update(
+    auto& objects = tracker_.update(
         object_detection_data->objects.detections,
         camera_coords,
         object_detection_data->objects.frame_width,

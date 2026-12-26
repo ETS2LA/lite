@@ -20,6 +20,29 @@ enum class MatchingMode {
 };
 
 
+/**
+ * Observation ray from the camera to a detected object.
+ * @param origin The camera position in world coordinates.
+ * @param direction The normalized direction vector of the ray in world coordinates.
+ */
+struct ObservationRay {
+    utils::Coordinates origin{0.0, 0.0, 0.0};
+    utils::Coordinates direction{0.0, 0.0, 0.0};
+};
+
+/**
+ * Triangulation data of one tracked object.
+ * @param rays The rays of the object.
+ * @param position Last solved position.
+ * @param accuracy Accuracy of that position.
+ */
+struct TriangulationState {
+    std::vector<ObservationRay> rays;
+    utils::Coordinates position{0.0, 0.0, 0.0};
+    float accuracy = 0.0f;
+};
+
+
 class Tracker {
 public:
     /**
@@ -35,10 +58,6 @@ public:
      * @param has_velocity Flag indicating if the object has velocity information.
      * @param vwidth Velocity of the width change.
      * @param vheight Velocity of the height change.
-     * @param angles_left Angles representing the left side of the object.
-     * @param angles_right Angles representing the right side of the object.
-     * @param angles_center Angles representing the center of the object.
-     * @param first_camera_coords Camera coordinates when the object was first detected.
      * @param previous_camera_coords Camera coordinates from the previous frame.
      * @param id Unique identifier for the object.
      * @param unseen_time_seconds Time since the object was last seen.
@@ -54,6 +73,7 @@ public:
      * @param pending_class_id Class ID that is pending confirmation for the object.
      * @param pending_class_seconds Time spent with the pending class ID before confirmation.
      * @param accuracy Accuracy score of the object's position estimation.
+     * @param triangulation Rays and last position of the triangulation.
      * @param center_x Returns the X coordinate of the object's center.
      * @param left_x Returns the X coordinate of the left edge of the object's bounding box.
      * @param right_x Returns the X coordinate of the right edge of the object's bounding box.
@@ -76,10 +96,6 @@ public:
         float vwidth = 0.0f;
         float vheight = 0.0f;
 
-        utils::Angles angles_left;
-        utils::Angles angles_right;
-        utils::Angles angles_center;
-        utils::CameraCoordinates first_camera_coords;
         utils::CameraCoordinates previous_camera_coords;
 
         int id;
@@ -100,6 +116,8 @@ public:
         float pending_class_seconds = 0.0f;
 
         float accuracy = 0.0f;
+
+        TriangulationState triangulation;
 
         float center_x() const { return x; }
         float left_x() const { return x - width * 0.5f; }

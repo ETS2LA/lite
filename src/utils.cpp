@@ -746,7 +746,7 @@ double dot_product(const Coordinates& a, const Coordinates& b) {
  * @param degrees The angle in degrees.
  * @return The angle in radians.
  */
-float degrees_to_radians(float degrees) {
+float degrees_to_radians(const float degrees) {
     return degrees * static_cast<float>(numbers::pi) / 180.0f;
 }
 
@@ -756,7 +756,7 @@ float degrees_to_radians(float degrees) {
  * @param radians The angle in radians.
  * @return The angle in degrees.
  */
-float radians_to_degrees(float radians) {
+float radians_to_degrees(const float radians) {
     return radians * 180.0f / static_cast<float>(numbers::pi);
 }
 
@@ -766,7 +766,7 @@ float radians_to_degrees(float radians) {
  * @param degrees The angle in degrees.
  * @return The angle in radians.
  */
-double degrees_to_radians(double degrees) {
+double degrees_to_radians(const double degrees) {
     return degrees * numbers::pi / 180.0;
 }
 
@@ -776,8 +776,19 @@ double degrees_to_radians(double degrees) {
  * @param radians The angle in radians.
  * @return The angle in degrees.
  */
-double radians_to_degrees(double radians) {
+double radians_to_degrees(const double radians) {
     return radians * 180.0 / numbers::pi;
+}
+
+
+/**
+ * Calculate the focal length of a camera given its field of view and frame height.
+ * @param fov_degrees The field of view in degrees.
+ * @param frame_height The height of the camera frame in pixels.
+ * @return The focal length of the camera.
+ */
+double calculate_focal_length(const double fov_degrees, const double frame_height) {
+    return (frame_height * (4.0 / 3.0) / 2.0) / tan(degrees_to_radians(fov_degrees) / 2.0);
 }
 
 
@@ -821,12 +832,10 @@ ScreenProjection convert_to_screen_coordinate(const Coordinates& world_coords, c
     }
 
     // FOV for 6th cam is always 65 degrees
-    double fov_rad = degrees_to_radians(65.0);
+    double focal_length = calculate_focal_length(65.0, window_height);
 
-    double window_distance = (window_height * (4.0 / 3.0) / 2.0) / tan(fov_rad / 2.0);
-
-    screen_proj.coordinates.x = (final_x / final_z) * window_distance + (window_width / 2.0);
-    screen_proj.coordinates.y = (final_y / final_z) * window_distance + (window_height / 2.0);
+    screen_proj.coordinates.x = (final_x / final_z) * focal_length + (window_width / 2.0);
+    screen_proj.coordinates.y = (final_y / final_z) * focal_length + (window_height / 2.0);
 
     screen_proj.coordinates.x = window_width - screen_proj.coordinates.x;
 
@@ -848,11 +857,10 @@ Angles convert_to_angles(const ScreenCoordinates screen_coord, const int window_
     Angles angles;
 
     // FOV for 6th cam is always 65 degrees
-    double fov_rad = degrees_to_radians(65.0);
-    double window_distance = (window_height * (4.0 / 3.0) / 2.0) / tan(fov_rad / 2.0);
+    double focal_length = calculate_focal_length(65.0, window_height);
 
-    angles.azimuth = atan2(screen_coord.x - window_width / 2.0, window_distance) * (180.0f / numbers::pi);
-    angles.elevation = atan2(screen_coord.y - window_height / 2.0, window_distance) * (180.0f / numbers::pi);
+    angles.azimuth = atan2(screen_coord.x - window_width / 2.0, focal_length) * (180.0f / numbers::pi);
+    angles.elevation = atan2(screen_coord.y - window_height / 2.0, focal_length) * (180.0f / numbers::pi);
 
     return angles;
 }

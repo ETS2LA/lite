@@ -32,6 +32,73 @@ constexpr double release_distance = 20.0;
 constexpr double minimum_line_improvement = 0.5;
 // a box this close to the frame border is probably cut off, so its size and position are wrong
 constexpr int frame_border_pixels = 2;
+// a lamp color needs more than this share of the box
+constexpr double minimum_color_share = 0.01;
+// red and yellow are both lit when the weaker one has at least this share of the stronger one
+constexpr double minimum_red_yellow_ratio = 0.35;
+
+struct ColorCounts {
+    int red = 0;
+    int yellow = 0;
+    int green = 0;
+};
+
+int count_inner_blob_pixels(const cv::Mat& mask) {
+    cv::Mat labels;
+    cv::Mat statistics;
+    cv::Mat centroids;
+    const int label_count = cv::connectedComponentsWithStats(mask, labels, statistics, centroids, 8, CV_32S);
+
+    int pixel_count = 0;
+    for (int label = 1; label < label_count; ++label) {
+        const int left = statistics.at<int>(label, cv::CC_STAT_LEFT);
+        const int top = statistics.at<int>(label, cv::CC_STAT_TOP);
+        const int right = left + statistics.at<int>(label, cv::CC_STAT_WIDTH);
+        const int bottom = top + statistics.at<int>(label, cv::CC_STAT_HEIGHT);
+        if (left > 0 && top > 0 && right < mask.cols && bottom < mask.rows) {
+            pixel_count += statistics.at<int>(label, cv::CC_STAT_AREA);
+        }
+    }
+    return pixel_count;
+}
+
+ColorCounts count_hsv_colors(const cv::Mat& crop) {
+    cv::Mat hsv;
+    cv::cvtColor(crop, hsv, cv::COLOR_BGR2HSV);
+
+    cv::Mat mask_red;
+    cv::Mat mask_red_wrapped;
+    cv::Mat mask_yellow;
+    cv::Mat mask_green;
+    cv::inRange(hsv, cv::Scalar(0, 100, 150), cv::Scalar(10, 255, 255), mask_red);
+    cv::inRange(hsv, cv::Scalar(170, 100, 150), cv::Scalar(179, 255, 255), mask_red_wrapped);
+    cv::inRange(hsv, cv::Scalar(15, 100, 150), cv::Scalar(35, 255, 255), mask_yellow);
+    cv::inRange(hsv, cv::Scalar(40, 100, 150), cv::Scalar(95, 255, 255), mask_green);
+    cv::bitwise_or(mask_red, mask_red_wrapped, mask_red);
+    return {
+        count_inner_blob_pixels(mask_red),
+        count_inner_blob_pixels(mask_yellow),
+        count_inner_blob_pixels(mask_green)
+    };
+}
+
+TrafficLightState state_from_counts(const ColorCounts& counts, const double none_threshold) {
+    if (counts.red > none_threshold && counts.yellow > none_threshold &&
+        min(counts.red, counts.yellow) >= minimum_red_yellow_ratio * max(counts.red, counts.yellow) &&
+        max(counts.red, counts.yellow) > counts.green) {
+        return TrafficLightState::Yellow;
+    }
+    if (counts.red > none_threshold && counts.red > counts.green && counts.red > counts.yellow) {
+        return TrafficLightState::Red;
+    }
+    if (counts.yellow > none_threshold && counts.yellow > counts.red && counts.yellow > counts.green) {
+        return TrafficLightState::Yellow;
+    }
+    if (counts.green > none_threshold && counts.green > counts.red && counts.green > counts.yellow) {
+        return TrafficLightState::Green;
+    }
+    return TrafficLightState::Unknown;
+}
 
 void set_stop_lines(
     TrafficLightData& data,
@@ -57,28 +124,8 @@ TrafficLightState TrafficLightEstimator::classify(const cv::Mat& frame, const cv
     }
     const cv::Mat crop = frame(visible_box);
 
-    cv::Mat mask_red;
-    cv::Mat mask_green;
-    cv::Mat mask_yellow;
-    cv::inRange(crop, cv::Scalar(0, 0, 200), cv::Scalar(110, 110, 255), mask_red);
-    cv::inRange(crop, cv::Scalar(0, 200, 0), cv::Scalar(230, 255, 150), mask_green);
-    cv::inRange(crop, cv::Scalar(50, 170, 200), cv::Scalar(170, 240, 255), mask_yellow);
-
-    const double none_threshold = 0.01 * crop.rows * crop.cols;
-    const int red_count = cv::countNonZero(mask_red);
-    const int green_count = cv::countNonZero(mask_green);
-    const int yellow_count = cv::countNonZero(mask_yellow);
-
-    if (red_count > none_threshold && red_count > green_count && red_count > yellow_count) {
-        return TrafficLightState::Red;
-    }
-    if (yellow_count > none_threshold && yellow_count > red_count && yellow_count > green_count) {
-        return TrafficLightState::Yellow;
-    }
-    if (green_count > none_threshold && green_count > red_count && green_count > yellow_count) {
-        return TrafficLightState::Green;
-    }
-    return TrafficLightState::Unknown;
+    const double none_threshold = minimum_color_share * crop.rows * crop.cols;
+    return state_from_counts(count_hsv_colors(crop), none_threshold);
 }
 
 

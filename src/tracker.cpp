@@ -231,7 +231,7 @@ vector<Tracker::Object>& Tracker::update(
                 window_height
             );
             obj.angles_center = utils::convert_to_angles(
-                {obj.center_x(), obj.bottom_y()},
+                {obj.center_x(), obj.y},
                 window_width,
                 window_height
             );
@@ -498,7 +498,7 @@ vector<Tracker::Object>& Tracker::update(
             window_height
         );
         obj.angles_center = utils::convert_to_angles(
-            {obj.center_x(), obj.bottom_y()},
+            {obj.center_x(), obj.y},
             window_width,
             window_height
         );

@@ -119,7 +119,7 @@ utils::PositionEstimationCoordinates triangulate_position(
             cam0,
             object.angles_center,
             object.center_x(),
-            object.bottom_y(),
+            object.y,
             window_width,
             window_height
         );
